@@ -2,9 +2,9 @@
 //! (§5), the build `disabled` of JS-only controls (§6) and its entry module (§3.1).
 use crate::compile::{BUILD_DISABLED, DESC, moves_to_descriptor};
 use crate::directive::{self, Arg, Dir, INTERP};
-use crate::html::{Attr, Element, Node};
+use crate::html::{Attr, Element, Node, Pos};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Inline in every page's head: `html[data-view-transition]` while a cross-document transition runs (§3.4).
@@ -13,8 +13,15 @@ pub const VT: &str = "<script>addEventListener('pageswap',e=>{const v=e.viewTran
 /// The kernel file the route entry imports `start` from.
 pub const KERNEL: &str = "page.js";
 
+/// Where a construct was written and how (`@click="toggle"`, `<for t in todos>`).
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub pos: Pos,
+    pub construct: String,
+}
+
 /// Constructs of a route's closure (body + hoisted bodies) that decide its modules.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct Scan {
     /// Any runtime directive or `#interp` (§3.3).
     pub directive: bool,
@@ -25,9 +32,15 @@ pub struct Scan {
     pub vars: bool,
     /// `data-open` / `data-close`: the route loads `overlay.js` at start (`R.overlays`).
     pub opens: bool,
+    /// First construct that set each need: `kernel` or a runtime file (`list.js`, `overlay.js`).
+    pub origins: BTreeMap<&'static str, Origin>,
 }
 
 impl Scan {
+    fn pull(&mut self, need: &'static str, pos: Pos, construct: impl FnOnce() -> String) {
+        self.origins.entry(need).or_insert_with(|| Origin { pos, construct: construct() });
+    }
+
     pub fn blocks(&self) -> bool {
         self.branch || self.list
     }
@@ -81,13 +94,17 @@ fn scan_nodes(nodes: &[Node], s: &mut Scan) {
         let Node::Element(e) = n else { continue };
         if e.name == INTERP {
             s.directive = true;
+            s.pull("kernel", e.pos, || dollar(e.value("data-text").unwrap_or("{…}")));
             continue;
         }
         for a in &e.attrs {
             let lname = a.name.to_ascii_lowercase();
+            let v = a.value.as_deref().unwrap_or("");
             if lname == "data-self" {
                 s.directive = true;
                 s.selfs = true;
+                s.pull("kernel", a.pos, || format!("<{v}> inside itself"));
+                s.pull("self.js", a.pos, || format!("<{v}> inside itself"));
                 continue;
             }
             let Some(Some(d)) = directive::parse(&lname) else { continue };
@@ -95,16 +112,69 @@ fn scan_nodes(nodes: &[Node], s: &mut Scan) {
                 continue;
             }
             s.directive = true;
-            match d {
-                Dir::If | Dir::ElseIf | Dir::Else | Dir::Empty if e.is("template") => s.branch = true,
-                Dir::For if e.is("template") => s.list = true,
-                Dir::Model => s.model = true,
-                Dir::Var(_) => s.vars = true,
-                Dir::Open | Dir::Close => s.opens = true,
-                _ => {}
-            }
+            s.pull("kernel", a.pos, || written(d, v));
+            let need = match d {
+                Dir::If | Dir::ElseIf | Dir::Else | Dir::Empty if e.is("template") => {
+                    s.branch = true;
+                    "branch.js"
+                }
+                Dir::For if e.is("template") => {
+                    s.list = true;
+                    "list.js"
+                }
+                Dir::Model => {
+                    s.model = true;
+                    "model.js"
+                }
+                Dir::Var(_) => {
+                    s.vars = true;
+                    "vars.js"
+                }
+                Dir::Open | Dir::Close => {
+                    s.opens = true;
+                    "overlay.js"
+                }
+                _ => continue,
+            };
+            s.pull(need, a.pos, || written(d, v));
         }
         scan_nodes(&e.children, s);
+    }
+}
+
+/// `state.x` / `props.x` back to the `$x` the author wrote.
+fn dollar(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut rest = v;
+    while let Some(i) = ["state.", "props."].iter().filter_map(|r| rest.find(r)).min() {
+        out.push_str(&rest[..i]);
+        let inside = out.chars().last().is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$'));
+        out.push_str(if inside { &rest[i..i + 6] } else { "$" });
+        rest = &rest[i + 6..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A runtime directive as the author wrote it.
+fn written(d: Dir, v: &str) -> String {
+    let v = &dollar(v);
+    match d {
+        Dir::If => format!("<if {v}>"),
+        Dir::ElseIf => format!("<else-if {v}>"),
+        Dir::Else => "<else>".into(),
+        Dir::Empty => "<empty>".into(),
+        Dir::For => format!("<for {v}>"),
+        Dir::Attr(n) if directive::has_braces(v) => format!("{n}=\"{v}\""),
+        Dir::Attr(n) => format!(":{n}=\"{v}\""),
+        Dir::Show => format!(":show=\"{v}\""),
+        Dir::Model => format!(":model=\"{v}\""),
+        Dir::Var(n) => format!(":--{n}=\"{v}\""),
+        Dir::Class(c) => format!(".{c}=\"{v}\""),
+        Dir::On(t) => format!("@{t}=\"{v}\""),
+        Dir::Open => format!("@open=\"{v}\""),
+        Dir::Close => "@close".into(),
+        _ => v.to_string(),
     }
 }
 
