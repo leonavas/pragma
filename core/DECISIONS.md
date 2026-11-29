@@ -173,6 +173,14 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
 - **[firm]** (2026-11-23) The router marks the clicked link `aria-current="page"` at the click,
   before the next page loads; the swap marks again. *Why:* a sidebar marker moved only 60–90 ms
   after the click (v3chat). A failed navigation is a full page load, so nothing reverts.
+- **[firm]** (2026-11-28) `pragma check` reports a literal local `<a href>` / `<form action>`
+  that matches no route, endpoint or `public/` file (`html/broken-link`, closest route as fix);
+  a warning when `routes/_middleware.server.js` exists. *Why:* a typo in a link is found only by
+  clicking it; middleware can answer any path, so there it is only a hint.
+- **[firm]** (2026-11-28) PWA: a `<link rel="manifest">` turns on manifest checks
+  (`pwa/manifest`, `pwa/icon`, `pwa/theme-color`: fields, 192/512 icons with real pixel sizes,
+  theme-color). No flag, no config, no JS, and no service worker. *Why:* installability fails
+  silently on a wrong icon size; a service worker that caches pages serves old HTML after a deploy.
 
 ## Data and SSR
 
@@ -196,6 +204,11 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   flash), and a server-only variant of the script (two ways to write one component).
 - **[firm v0]** Server writes via `.server.js` `actions` and `call` (from `pragma`) →
   `POST /_action/<path>/<name>`.
+- **[firm]** (2026-11-28) `pragma check` matches literal `call('x')` / `stream('x')` in page and
+  component scripts against `actions` of every route that shows the script (`js/unknown-action`).
+  Only proven misses: a computed name or `actions` the compiler cannot read (spread, computed key)
+  is skipped. *Why:* a component that calls an action works on one route and fails at run time on
+  the others that use it.
 - **[firm v0]** Per-page head (SEO, link previews): a page writes `<title>`, `<meta>` and
   `<link>` at its top level; the build moves them to `<head>`, where they replace the layout tag
   with the same key (`name`/`property`/`http-equiv`, `rel`+`hreflang`). Values from the server

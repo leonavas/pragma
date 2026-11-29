@@ -1,10 +1,10 @@
 use crate::{LineIndex, parse, static_specifier};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, Program, StringLiteral};
+use oxc_ast::ast::{CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 use oxc_syntax::module_record::{ExportExportName, ExportImportName, ImportImportName};
 
 /// Names exported by the module (`load`, `actions`, `ssr`, `GET`, `default`…), in source order. Empty if the file does not parse.
@@ -245,4 +245,80 @@ fn dynamic_imports(program: &Program) -> Vec<(Span, String)> {
     let mut found = Found(Vec::new());
     found.visit_program(program);
     found.0
+}
+
+/// `call('name')` / `stream('name')` with `call` and `stream` imported from 'pragma' and a literal
+/// name, with the byte offset of the name. Calls with a computed name are left out.
+pub fn action_calls(source: &str) -> Vec<(String, u32)> {
+    struct Found<'s> {
+        locals: Vec<&'s str>,
+        out: Vec<(String, u32)>,
+    }
+    impl<'a> Visit<'a> for Found<'_> {
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            if let Expression::Identifier(id) = &it.callee
+                && self.locals.contains(&id.name.as_str())
+                && let Some(arg) = it.arguments.first().and_then(|a| a.as_expression())
+                && let Some(name) = static_specifier(arg)
+            {
+                self.out.push((name.to_string(), arg.span().start));
+            }
+            walk::walk_call_expression(self, it);
+        }
+    }
+    let allocator = Allocator::default();
+    let ret = parse(&allocator, source);
+    if ret.diagnostics.has_errors() {
+        return Vec::new();
+    }
+    let locals = ret
+        .module_record
+        .import_entries
+        .iter()
+        .filter(|e| e.module_request.name == "pragma" && matches!(&e.import_name, ImportImportName::Name(n) if n.name == "call" || n.name == "stream"))
+        .map(|e| e.local_name.name.as_str())
+        .collect::<Vec<_>>();
+    if locals.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Found { locals, out: Vec::new() };
+    found.visit_program(&ret.program);
+    found.out
+}
+
+/// Keys of `export const actions = { … }`: empty when the module exports no `actions`, `None` when
+/// they cannot be known (syntax error, spread, computed key, value that is not an object literal).
+pub fn action_names(source: &str) -> Option<Vec<String>> {
+    let allocator = Allocator::default();
+    let ret = parse(&allocator, source);
+    if ret.diagnostics.has_errors() {
+        return None;
+    }
+    let record = &ret.module_record;
+    if !record.star_export_entries.is_empty() {
+        return None;
+    }
+    let exported = |e: &ExportExportName| matches!(e, ExportExportName::Name(n) if n.name == "actions");
+    if !record.local_export_entries.iter().chain(&record.indirect_export_entries).any(|e| exported(&e.export_name)) {
+        return Some(Vec::new());
+    }
+    let init = ret.program.body.iter().find_map(|s| match s {
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::VariableDeclaration(v) => v.declarations.iter().find(|d| d.id.get_identifier_name().is_some_and(|n| n == "actions")).and_then(|d| d.init.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let Expression::ObjectExpression(obj) = init.without_parentheses() else { return None };
+    obj.properties
+        .iter()
+        .map(|p| match p {
+            ObjectPropertyKind::ObjectProperty(p) if !p.computed => p.key.static_name().and_then(|n| n.as_str().map(str::to_string)),
+            ObjectPropertyKind::ObjectProperty(p) => match &p.key {
+                PropertyKey::StringLiteral(s) => s.value.as_str().map(str::to_string),
+                _ => None,
+            },
+            ObjectPropertyKind::SpreadProperty(_) => None,
+        })
+        .collect()
 }

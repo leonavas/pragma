@@ -53,6 +53,8 @@ export const actions = {
 
 `data` is reactive: assigning `data.product.likes` updates the page.
 
+`call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it; otherwise `pragma check` reports `js/unknown-action` at the call.
+
 ## Server context
 
 `load`, actions, endpoints, and middleware receive one context object:

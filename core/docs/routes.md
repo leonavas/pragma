@@ -135,6 +135,33 @@ export async function load({ params, request }) {
 - Do not put `canonical` or `og:url` in the layout.
 - Do not place `<meta>` or `<link>` outside the page top level or root layout `<head>` (`html/head`).
 - The router updates `<title>`, `<meta>`, and `<link>` on every navigation.
+- `pragma check` reports `<a href="/x">` and `<form action="/x">` that match no route, endpoint, or `public/` file (`html/broken-link`, with the closest route). `?query` and `#hash` are ignored; `:href` is not checked. With `routes/_middleware.server.js` it is a warning.
+
+## Installable app (PWA)
+
+To make the app installable, add three things to the `routes/_layout.html` `<head>`:
+
+```html
+<link rel="manifest" href="/app.webmanifest">
+<meta name="theme-color" content="#0f172a">
+```
+
+`public/app.webmanifest`:
+```json
+{
+  "name": "Shop",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "/icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
+```
+
+- With a manifest link, `pragma check` validates it (`pwa/manifest`, `pwa/icon`, `pwa/theme-color`): valid JSON, `name` or `short_name`, `start_url`, `display`, icons with `sizes` `192x192` and `512x512` that exist in `public/` and have those pixel sizes (SVG accepts any size), and `<meta name="theme-color">` equal to `theme_color`. Without the link, nothing is checked.
+- pragma does not generate a service worker, on purpose: pages are prebuilt and cached by the CDN, and a service worker that caches pages serves old HTML after a deploy. Browsers install the app without one.
 
 ## Active link
 

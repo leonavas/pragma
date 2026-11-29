@@ -860,14 +860,6 @@ fn css_urls_to_public_files_become_hashed_assets() {
     assert!(!dev.join("client/assets/fonts").exists());
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-    b.extend(width.to_be_bytes());
-    b.extend(height.to_be_bytes());
-    b.extend(b"\x08\x06\0\0\0");
-    b
-}
-
 #[test]
 fn static_images_get_hashed_urls_and_intrinsic_size() {
     let index = "<title>Img</title>\n<img src=\"/img/hero.png\" alt=\"Hero\">\n<img src=\"/img/logo.svg\" alt=\"Logo\" width=\"60\">\n<img src=\"/img/blank.svg\" alt=\"\">\n<picture><source srcset=\"/img/hero.png 1x, /img/hero.png?v=2 2x\"><img src=\"/img/hero.png\" width=\"10\" height=\"5\" alt=\"\"></picture>\n<video poster=\"/img/hero.png\" src=\"/missing.mp4\"></video>\n<img src=\"https://cdn.example/x.png\" alt=\"x\">";
@@ -2262,4 +2254,104 @@ fn an_imported_module_that_is_not_utf8_is_an_error() {
     let out = t.0.join("out");
     let errors = build(&BuildOptions { root: app, out_dir: out, mode: Mode::Dev }).unwrap_err();
     expect(&errors, "js/syntax", "utils/fmt.js", 1);
+}
+
+const LIKE_COUNTER: &str = "import { call } from 'pragma'\n\nlet count = 0\n\nasync function add() {\n  count = (await call('like')).count\n}\n";
+const SHOP_ACTIONS: &str = "export async function load() {\n  return { product: {} }\n}\n\nexport const actions = {\n  async like() {\n    return { count: 1 }\n  },\n  'save-later': async () => null,\n}\n";
+
+#[test]
+fn action_calls_are_checked_against_every_route_that_shows_them() {
+    let d = check_with(&[("lib/components/counter/counter.js", Some(LIKE_COUNTER)), ("routes/shop/[id].server.js", Some(SHOP_ACTIONS))]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "js/unknown-action").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    expect(&d, "js/unknown-action", "lib/components/counter/counter.js", 6);
+    assert_eq!(found[0].column, 23);
+    let m = &found[0].message;
+    assert!(m.contains("routes / (no .server.js)") && m.contains("/blog/:slug (routes/blog/[slug].server.js)") && m.contains("/shop (no .server.js)"), "{m}");
+    assert!(!m.contains("/shop/:id"), "{m}");
+
+    let page = "import { call, stream } from 'pragma'\n\nasync function go(name) {\n  await call(name)\n  await call('save-later')\n  for await (const x of stream(`lke`)) x\n}\n";
+    let d = check_with(&[("routes/shop/[id].js", Some(page)), ("routes/shop/[id].server.js", Some(SHOP_ACTIONS))]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "js/unknown-action").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    expect(&d, "js/unknown-action", "routes/shop/[id].js", 6);
+    assert!(found[0].message.contains("did you mean \"like\"?"), "{}", found[0].message);
+
+    let spread = "const base = {}\n\nexport const actions = { ...base }\n";
+    let d = check_with(&[("routes/shop/[id].js", Some(page)), ("routes/shop/[id].server.js", Some(spread))]);
+    assert!(!d.iter().any(|x| x.rule == "js/unknown-action"), "{d:#?}");
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    bytes
+}
+
+const PWA_LAYOUT: &str = "<head>\n  <meta name=\"description\" content=\"Test shop\">\n  <link rel=\"manifest\" href=\"/app.webmanifest\">\n  <meta name=\"theme-color\" content=\"#112233\">\n</head>\n<main data-page><slot></slot></main>\n";
+const PWA_MANIFEST: &str = "{\n  \"name\": \"Shop\",\n  \"start_url\": \"/\",\n  \"display\": \"standalone\",\n  \"theme_color\": \"#112233\",\n  \"icons\": [\n    { \"src\": \"/icons/192.png\", \"sizes\": \"192x192\", \"type\": \"image/png\" },\n    { \"src\": \"icons/512.png\", \"sizes\": \"512x512\", \"type\": \"image/png\" },\n    { \"src\": \"/img/icon.svg\", \"sizes\": \"any\" }\n  ]\n}\n";
+
+fn pwa_check(changes: &[(&str, Option<&str>)], icons: &[(&str, Vec<u8>)]) -> Vec<Diagnostic> {
+    let t = app_with(changes);
+    let app = t.0.join("app");
+    fs::create_dir_all(app.join("public/icons")).unwrap();
+    for (name, bytes) in icons {
+        fs::write(app.join("public/icons").join(name), bytes).unwrap();
+    }
+    check(&app).into_iter().filter(|d| d.rule.starts_with("pwa/")).collect()
+}
+
+#[test]
+fn pwa_manifest_is_checked_when_the_layout_links_one() {
+    let good = [("192.png", png(192, 192)), ("512.png", png(512, 512))];
+    let base = [("routes/_layout.html", Some(PWA_LAYOUT)), ("public/app.webmanifest", Some(PWA_MANIFEST))];
+    assert!(pwa_check(&base, &good).is_empty());
+    assert!(pwa_check(&[], &[]).is_empty(), "no manifest link, no pwa rules");
+
+    let d = pwa_check(&base, &[("192.png", png(192, 192)), ("512.png", png(500, 512))]);
+    expect(&d, "pwa/icon", "public/app.webmanifest", 8);
+    assert!(message(&d, "pwa/icon").contains("is 500x512 pixels"), "{d:#?}");
+    let d = pwa_check(&base, &good[..1]);
+    expect(&d, "pwa/icon", "public/app.webmanifest", 8);
+    assert!(message(&d, "pwa/icon").contains("public/icons/512.png"), "{d:#?}");
+
+    let thin = "{\n  \"short_name\": \"Shop\",\n  \"theme_color\": \"#000\",\n  \"icons\": [{ \"src\": \"/icons/192.png\", \"sizes\": \"192x192\" }]\n}\n";
+    let d = pwa_check(&[base[0], ("public/app.webmanifest", Some(thin))], &good);
+    let rules: Vec<(&str, u32)> = d.iter().map(|x| (x.rule, x.line)).collect();
+    assert_eq!(rules, [("pwa/manifest", 1), ("pwa/manifest", 1), ("pwa/icon", 4), ("pwa/theme-color", 4)], "{d:#?}");
+    assert_eq!(d[3].file, Path::new("routes/_layout.html"));
+
+    let d = pwa_check(&[base[0], ("public/app.webmanifest", Some("{ \"name\": "))], &good);
+    expect(&d, "pwa/manifest", "public/app.webmanifest", 1);
+    assert!(message(&d, "pwa/manifest").starts_with("invalid JSON"), "{d:#?}");
+
+    let no_theme = PWA_LAYOUT.replace("  <meta name=\"theme-color\" content=\"#112233\">\n", "");
+    let d = pwa_check(&[("routes/_layout.html", Some(&no_theme)), base[1]], &good);
+    expect(&d, "pwa/theme-color", "routes/_layout.html", 3);
+
+    let d = pwa_check(&base[..1], &good);
+    expect(&d, "pwa/manifest", "routes/_layout.html", 3);
+    assert!(message(&d, "pwa/manifest").contains("not in public/"), "{d:#?}");
+}
+
+const LINKS: &str = "<title>Home</title>\n<a href=\"/shp\">Shop</a>\n<a href=\"/blog/hello?x=1#top\">Post</a>\n<a href=\"/shop/\">Shop</a>\n<a href=\"/img/icon.svg\">Icon</a>\n<a href=\"/robots.txt\">Robots</a>\n<a href=\"/#top\">Top</a>\n<a href=\"//cdn.example.com/x\">CDN</a>\n<a href=\"https://example.com/x\">Out</a>\n<a :href=\"query.ref\">Ref</a>\n<a href=\"/blog/{query.ref}\">Ref post</a>\n<a href=\"/files/a.txt\">File</a>\n<form action=\"/blog\"><button>Go</button></form>\n";
+
+#[test]
+fn local_links_must_resolve_to_a_route_or_file() {
+    let endpoint = ("routes/files/[name].server.js", Some("export function GET() {\n  return new Response('x')\n}\n"));
+    let d = check_with(&[(PAGE, Some(LINKS)), endpoint]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "html/broken-link").collect();
+    assert_eq!(found.len(), 2, "{d:#?}");
+    expect(&d, "html/broken-link", PAGE, 2);
+    expect(&d, "html/broken-link", PAGE, 13);
+    assert!(found.iter().all(|x| x.severity == Severity::Error));
+    assert!(found[0].message.contains("points to /shp") && found[0].message.contains("did you mean /shop?"), "{}", found[0].message);
+
+    let middleware = ("routes/_middleware.server.js", Some("export async function handle({ next }) {\n  return next()\n}\n"));
+    let d = check_with(&[(PAGE, Some(LINKS)), endpoint, middleware]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "html/broken-link").collect();
+    assert_eq!(found.len(), 2, "{d:#?}");
+    assert!(found.iter().all(|x| x.severity == Severity::Warning));
 }
