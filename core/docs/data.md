@@ -280,6 +280,8 @@ With `ssr = true`, page and component scripts run once per request on the server
 
 When a script is deferred to the browser, its `$x` bindings fill at boot while the rest of the page renders on the server.
 
+An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (no script, `@event`, `:model`, store or overlay, layout included) ships no JS (`performance.md`). The server renders all of it, `page.error` included. A path that is not in `data` is a server error on that route, so return every key the page reads (`{ article: null }`).
+
 ## Rules
 
 - Throwing in `load` sets `page.error` and returns HTTP 500. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.

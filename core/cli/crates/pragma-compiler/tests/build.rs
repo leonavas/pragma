@@ -1552,7 +1552,8 @@ const TPL_SERVER: &str = "export const ssr = true\n\nexport async function load(
 
 #[test]
 fn text_interpolation_builds_markers_templates_and_ops() {
-    let t = scratch(&[("routes/tpl/[id].html", TPL_PAGE), ("routes/tpl/[id].server.js", TPL_SERVER), ("lib/components/tag/tag.html", "<span class=\"text-sm\">{$label} item</span>")]);
+    let page = format!("{TPL_PAGE}\n{TPL_CLICK}");
+    let t = scratch(&[("routes/tpl/[id].html", &page), ("routes/tpl/[id].js", TPL_SCRIPT), ("routes/tpl/[id].server.js", TPL_SERVER), ("lib/components/tag/tag.html", "<span class=\"text-sm\">{$label} item</span>")]);
     let app = t.0.join("app");
     let d = check(&app);
     assert!(d.is_empty(), "{d:#?}");
@@ -1570,8 +1571,8 @@ fn text_interpolation_builds_markers_templates_and_ops() {
         "<span data-c=\"tag\" class=\"text-sm\" data-b=\"p4\"></span>",
         r#"p4: {"x":1,"c":"tag","b":[[0,["",["data","product","name"]," item"]]]}"#,
         "<code>{literal}</code>",
-        "\n<li data-b=\"p6\"></li>",
-        r#"p6: {"b":[[0,["",["p","name"],""]]]}"#,
+        "\n<li data-b=\"p7\"></li>",
+        r#"p7: {"b":[[0,["",["p","name"],""]]]}"#,
         "<title data-text=\"{data.product.name} | Shop\"></title>",
         "<link rel=\"canonical\" data-attr-href=\"https://shop.example/tpl/{params.id}\">",
     ] {
@@ -1587,6 +1588,59 @@ fn text_interpolation_builds_markers_templates_and_ops() {
         "[\"text\",\"{p.name}\"]",
     ] {
         assert!(ops.contains(want), "missing {want}:\n{ops}");
+    }
+}
+
+const TPL_CLICK: &str = "<button type=\"button\" @click=\"more\">More</button>";
+const TPL_SCRIPT: &str = "let shown = 1\n\nfunction more() {\n  shown++\n}\n";
+
+#[test]
+fn ssr_route_that_only_reads_server_values_ships_no_js() {
+    let tag = ("lib/components/tag/tag.html", "<span class=\"text-sm\">{$label} item</span>");
+    let t = scratch(&[("routes/tpl/[id].html", TPL_PAGE), ("routes/tpl/[id].server.js", TPL_SERVER), tag]);
+    let app = t.0.join("app");
+    let d = check(&app);
+    assert!(d.is_empty(), "{d:#?}");
+    let out = t.0.join("dist");
+    let report = build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Prod }).unwrap_or_else(|d| panic!("{d:#?}"));
+    let page = report.pages.iter().find(|p| p.pattern == "/tpl/:id").unwrap();
+    assert_eq!((page.js_raw_bytes, page.js_gzip_bytes, page.js_brotli_bytes), (0, 0, 0));
+    let manifest = fs::read_to_string(out.join("client/_pragma/manifest.json")).unwrap();
+    let route: serde_json::Value = serde_json::from_str::<Vec<serde_json::Value>>(&manifest).unwrap().into_iter().find(|r| r["pattern"] == "/tpl/:id").unwrap();
+    assert_eq!(route["entry"], serde_json::Value::Null, "{manifest}");
+    let worker = fs::read_to_string(out.join("server/worker.js")).unwrap();
+    let line = worker.lines().find(|l| l.contains("pattern: \"/tpl/:id\",")).unwrap();
+    assert!(line.contains(", whole: true"), "{line}");
+    let ops = line.split("template: ").nth(1).and_then(|r| r.split(", shell: ").next()).unwrap();
+    for want in ["<main data-page>", "[\"text\",\"{data.product.name}\"]", "[\"attr\",\"href\",\"/tpl/{params.id}/reviews\"]", "[\"for\","] {
+        assert!(ops.contains(want), "missing {want}:\n{ops}");
+    }
+    for gone in ["data-b", "data-text", "<!--p:", "<!--{-->", "data-slot"] {
+        assert!(!ops.contains(gone), "{gone} in:\n{ops}");
+    }
+    let shell = line.split(", shell: ").nth(1).unwrap();
+    for gone in ["type=\\\"module\\\"", "modulepreload", "data-b="] {
+        assert!(!shell.contains(gone), "{gone} in:\n{shell}");
+    }
+}
+
+#[test]
+fn ssr_route_with_an_event_in_the_page_or_the_layout_stays_reactive() {
+    let tag = ("lib/components/tag/tag.html", "<span class=\"text-sm\">{$label} item</span>");
+    let page = format!("{TPL_PAGE}\n{TPL_CLICK}");
+    let layout = "<head><meta name=\"description\" content=\"x\"></head>\n<c-more></c-more>\n<main data-page><slot></slot></main>";
+    let more = format!("<script>\n{TPL_SCRIPT}</script>\n{TPL_CLICK}");
+    let in_page = [("routes/tpl/[id].html", page.as_str()), ("routes/tpl/[id].js", TPL_SCRIPT), ("routes/tpl/[id].server.js", TPL_SERVER), tag];
+    let in_layout = [("routes/_layout.html", layout), ("lib/components/more/more.html", more.as_str()), ("routes/tpl/[id].html", TPL_PAGE), ("routes/tpl/[id].server.js", TPL_SERVER), tag];
+    for files in [&in_page[..], &in_layout[..]] {
+        let t = scratch(files);
+        let out = t.0.join("dist");
+        let report = build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Prod }).unwrap_or_else(|d| panic!("{d:#?}"));
+        let page = report.pages.iter().find(|p| p.pattern == "/tpl/:id").unwrap();
+        assert!(page.js_gzip_bytes > 0, "{files:?}");
+        let worker = fs::read_to_string(out.join("server/worker.js")).unwrap();
+        let line = worker.lines().find(|l| l.contains("pattern: \"/tpl/:id\",")).unwrap();
+        assert!(!line.contains("whole: true") && line.contains("data-b"), "{line}");
     }
 }
 

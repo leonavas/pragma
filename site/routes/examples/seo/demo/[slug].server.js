@@ -10,7 +10,7 @@ export async function load({ params }) {
     entry => entry.slug === params.slug,
   )
   if (!article) {
-    return { title: 'Not found', robots: 'noindex' }
+    return { article: null, title: 'Not found', robots: 'noindex' }
   }
   const url = notes + article.slug
   return { article, title: article.title, url }

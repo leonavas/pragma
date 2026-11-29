@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHandler, earlyHints, prefersMarkdown } from '../../server/handler.js'
 import { matchRoute, sortRoutes } from '../../contract.js'
+import { HttpError } from '../../server/http.js'
 
 const SHELL = `<!doctype html>
 <html lang="en">
@@ -223,6 +224,74 @@ test('SSR with load error: 500, shell intact and pragma-data with error', async 
   assert.ok(html.includes('<main data-page class="p-4"><!--p:if t0 page.loading--><!--p:else t0--></main>'))
   assert.ok(html.includes('<script type="application/json" id="pragma-data">{"error":{"message":"no post","status":500}}</script>'))
   assert.ok(lines.some((l) => l.severityText === 'ERROR' && l.attributes['exception.message'] === 'no post'))
+})
+
+const WHOLE_SHELL = `<!doctype html>
+<html lang="en">
+<head>
+<title data-text="{data.title}"></title>
+</head>
+<body>
+<header></header><main data-page></main>
+</body>
+</html>`
+
+const WHOLE = [
+  ['html', '<header>'],
+  ['text', '{layout.user}'],
+  ['html', '</header><main data-page><h1>'],
+  ['text', '{data.title}'],
+  ['html', '</h1>'],
+  ['if', 't0', 'page.error', 0, [['html', '<p role="alert">'], ['text', '{page.error.message}'], ['html', '</p>']]],
+  ['html', '</main>'],
+]
+
+const whole = createHandler({
+  layout: { load: () => ({ user: 'Ana' }) },
+  routes: [
+    {
+      pattern: '/post/:slug',
+      server: {
+        load({ params }) {
+          if (params.slug === 'missing') throw new HttpError(404, { message: 'no post' })
+          return { title: 'Hi <b>' }
+        },
+      },
+      ssr: true,
+      whole: true,
+      template: WHOLE,
+      shell: WHOLE_SHELL,
+    },
+  ],
+})
+
+test('SSR with no JS: renders the whole body, layout included, and embeds no pragma-data', async (t) => {
+  capture(t)
+  const res = await whole.fetch(new Request('http://x/post/hello'), {})
+  assert.equal(res.status, 200)
+  const html = await res.text()
+  assert.ok(html.includes('<title>Hi &lt;b&gt;</title>'), html)
+  assert.ok(html.includes('<body><header>Ana</header><main data-page><h1>Hi &lt;b&gt;</h1></main></body>'), html)
+  assert.ok(!html.includes('pragma-data') && !html.includes('<script'), html)
+})
+
+test('SSR with no JS and a load error: the server renders page.error with its status', async (t) => {
+  capture(t)
+  const res = await whole.fetch(new Request('http://x/post/missing'), {})
+  assert.equal(res.status, 404)
+  const html = await res.text()
+  assert.ok(html.includes('<p data-of="t0" role="alert">no post</p>'), html)
+  assert.ok(!html.includes('pragma-data'), html)
+})
+
+test('SSR with no JS: a template that fails on the error answers with the plain error', async (t) => {
+  capture(t)
+  const broken = createHandler({
+    routes: [{ pattern: '/x', server: { load: () => { throw new HttpError(403, { message: 'nope' }) } }, ssr: true, whole: true, template: [['for', 't0', 'p', 'page.error', 'p', []]], shell: WHOLE_SHELL }],
+  })
+  const res = await broken.fetch(new Request('http://x/x'), {})
+  assert.equal(res.status, 403)
+  assert.equal(await res.text(), 'nope')
 })
 
 test('everything else goes to env.ASSETS', async (t) => {

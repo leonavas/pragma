@@ -395,14 +395,33 @@ async function page(m, event, layout) {
       status = 500
     }
     body = undefined
+    if (route.whole) body = renderError(route, scope, payload.error, log)
   }
-  const html = shellWith(route.shell, body, payload, scope)
+  const html = route.whole ? wholeShell(route.shell, body, scope) : shellWith(route.shell, body, payload, scope)
   const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-cache' })
   if (status === 200) {
     const link = earlyHints(html)
     if (link) headers.set('link', link)
   }
   return new Response(request.method === 'HEAD' ? null : html, { status, headers })
+}
+
+// A route with no JS has no kernel to show page.error: the server renders it, or the error answers as a plain page.
+function renderError(route, scope, error, log) {
+  scope.page = { loading: false, error }
+  try {
+    return renderPage(route.template, scope, { log })
+  } catch {
+    throw new HttpError(error.status, error)
+  }
+}
+
+function wholeShell(shell, body, scope) {
+  const html = renderHead(shell, scope)
+  const open = /<body\b[^>]*>/.exec(html)
+  const end = open ? html.lastIndexOf('</body>') : -1
+  if (end < 0) throw new Error('shell has no <body>…</body>')
+  return html.slice(0, open.index + open[0].length) + body + html.slice(end)
 }
 
 function shellWith(shell, body, payload, scope) {
