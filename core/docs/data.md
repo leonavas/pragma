@@ -53,6 +53,17 @@ export const actions = {
 
 `data` is reactive: assigning `data.product.likes` updates the page.
 
+## Action requests: same origin, JSON only
+
+`POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
+
+- `Sec-Fetch-Site: cross-site` or `same-site` → 403. `same-origin` and `none` pass.
+- Without `Sec-Fetch-Site`, an `Origin` whose host is not the request host → 403.
+- Without both headers (curl, scripts, agents) the request passes. Authenticate those in middleware or in the action.
+- `Content-Type` other than `application/json` → 415. `call` and `stream` send it; a raw client must send it too: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- Both checks run before middleware. Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
+- Behind a proxy, keep the original `Host` header (for example nginx `proxy_set_header Host $host;`). Browsers without `Sec-Fetch-Site` fall back to the `Origin` check, which compares with that host.
+
 ## Server context
 
 `load`, actions, endpoints, and middleware receive one context object:
@@ -96,7 +107,7 @@ export async function load({ locals, params }) {
 
 ## Middleware
 
-`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`.
+`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`. It does not run for an action request refused with 403 or 415.
 
 ```js
 import { redirect } from 'pragma/server'

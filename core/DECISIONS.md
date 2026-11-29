@@ -235,6 +235,18 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   generic message; a real 3xx on `fetch` is followed invisibly and the URL never changes.
   Rejected: a SvelteKit-style `deserialize` envelope for every result (one more shape to learn)
   and SSE (`EventSource` cannot POST).
+- **[firm]** (2026-11-28) `POST /_action/*` is same-origin and JSON only, before middleware:
+  `Sec-Fetch-Site` decides when present (`same-origin`/`none` pass, `same-site`/`cross-site`
+  403); else an `Origin` whose host differs from the request host is 403; no header at all
+  passes; `Content-Type` other than `application/json` is 415. *Why:* actions write with the
+  user's cookies; `sameSite=lax` does not stop same-site subdomains and old browsers, and a
+  `text/plain` form or `no-cors` fetch skips the CORS preflight, so the JSON content type closes
+  that path. Only JS `call`/`stream` reach actions (forms go through `@submit`), so nothing
+  legitimate sends form data. No headers passes because CSRF needs a browser and a browser
+  sends `Origin` on every cross-origin POST; curl and agents keep working. Host-only compare
+  (no scheme) because the Node adapter builds `http://` URLs behind TLS proxies;
+  `X-Forwarded-Host` is not trusted anywhere, so it is not used here. Same shape as Go 1.25
+  `CrossOriginProtection`. Endpoints stay unchecked (webhooks are cross-site by design).
 - **[superseded]** SSR via `HTMLRewriter` on Workers and `lol_html` in `pragma serve`: replaced
   by compiled ops rendered by the JS handler.
 - **[superseded]** "No SSR (SPA + API)".

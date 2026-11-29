@@ -35,6 +35,7 @@ function app({ middleware, server = {}, endpoint } = {}) {
   return createHandler({ routes, middleware, service: 'hooks-test' })
 }
 
+const POST = { method: 'POST', headers: { 'content-type': 'application/json' } }
 const call = (handler, path, init, ctx) => handler.fetch(new Request('http://app.test' + path, init), { ASSETS }, ctx)
 
 test('redirect() and error() validate their arguments and throw', () => {
@@ -122,16 +123,16 @@ test('wire contract: redirect in load/action answers 200 {redirect}; error answe
   assert.equal(data.status, 200)
   assert.deepEqual(await data.json(), { redirect: { status: 303, location: '/login' } })
 
-  const saved = await call(handler, '/_action/account/save', { method: 'POST' })
+  const saved = await call(handler, '/_action/account/save', POST)
   assert.equal(saved.status, 200)
   assert.deepEqual(await saved.json(), { redirect: { status: 303, location: '/account?ok=1' } })
   assert.match(saved.headers.getSetCookie()[0], /^flash=saved;/)
 
-  const denied = await call(handler, '/_action/account/deny', { method: 'POST' })
+  const denied = await call(handler, '/_action/account/deny', POST)
   assert.equal(denied.status, 403)
   assert.deepEqual(await denied.json(), { error: { message: 'Not yours' } })
 
-  const raw = await call(handler, '/_action/account/raw', { method: 'POST' })
+  const raw = await call(handler, '/_action/account/raw', POST)
   assert.equal(raw.status, 200)
   assert.deepEqual(await raw.json(), { redirect: { status: 302, location: '/elsewhere' } })
 })
@@ -293,7 +294,7 @@ test('streaming bodies from actions and endpoints pass through untouched, with c
     },
     endpoint: { GET: () => new Response(stream(), { headers: { 'content-type': 'application/x-ndjson' } }) },
   })
-  const res = await call(handler, '/_action/account/chat', { method: 'POST' })
+  const res = await call(handler, '/_action/account/chat', POST)
   assert.equal(res.headers.get('content-type'), 'application/x-ndjson')
   assert.match(res.headers.getSetCookie()[0], /^turn=2;/)
   assert.equal(await res.text(), '{"n":1}\n{"n":2}\n')

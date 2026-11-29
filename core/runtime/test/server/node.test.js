@@ -116,7 +116,7 @@ test('/_data and /_action go through the handler', async () => {
   assert.deepEqual(await data.json(), { data: { id: '7' } })
   const act = await get('/_action/shop/7/echo', { method: 'POST', body: JSON.stringify({ a: [1, 2] }), headers: { 'content-type': 'application/json' } })
   assert.deepEqual(await act.json(), { a: [1, 2] })
-  assert.equal((await get('/_action/shop/7/nothing', { method: 'POST', body: '{}' })).status, 404)
+  assert.equal((await get('/_action/shop/7/nothing', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).status, 404)
 })
 
 test('ssr route is rendered by the handler', async () => {
