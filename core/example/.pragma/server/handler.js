@@ -206,8 +206,8 @@ export function createHandler({ routes, middleware, service, layout }) {
       }
 
       const resolve = () => dispatch().catch(failure)
-      let res
-      if (guarded) {
+      let res = kind === 'action' ? refuseAction(request) : null
+      if (!res && guarded) {
         let pending
         try {
           res = await middleware({ ...event, next: () => (pending ??= resolve()) })
@@ -215,7 +215,7 @@ export function createHandler({ routes, middleware, service, layout }) {
         } catch (err) {
           res = await failure(err)
         }
-      } else {
+      } else if (!res) {
         res = await resolve()
       }
       res = finish(res, { api: isApi, headers, cookies: setCookieLines() })
@@ -272,6 +272,26 @@ async function layoutData(layout, event) {
   if (event.request.method !== 'GET' && event.request.method !== 'HEAD') return fail('Method not allowed', 405)
   if (!layout?.load) return fail('The app has no routes/_layout.server.js', 404)
   return json({ layout: (await layout.load(event)) ?? null })
+}
+
+function sameOrigin(request) {
+  const site = request.headers.get('sec-fetch-site')
+  if (site) return site === 'same-origin' || site === 'none'
+  const origin = request.headers.get('origin')
+  if (!origin) return true
+  try {
+    return new URL(origin).host === new URL(request.url).host
+  } catch {
+    return false
+  }
+}
+
+function refuseAction(request) {
+  if (request.method !== 'POST') return null
+  if (!sameOrigin(request)) return fail('Cross-origin action requests are not allowed', 403)
+  const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (type !== 'application/json') return fail('Action requests must send Content-Type: application/json', 415)
+  return null
 }
 
 async function action(m, name, event) {

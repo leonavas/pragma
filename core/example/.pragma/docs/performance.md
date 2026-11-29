@@ -1,6 +1,6 @@
 # Performance
 
-Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()`, such as fonts), and unused CSS stripped.
+Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()` or a static `<img>`, `<source>` or `<video>` names, such as fonts and images), `width`/`height` on static images, and unused CSS stripped.
 
 `pragma build` prints, per route, the first-load JS (the route entry and every module it preloads) as raw, gzip and brotli bytes, and the CSS gzip size. A static route prints `0` JS. When CSS for first paint exceeds 14 kB gzip, the report marks the stylesheet as render-blocking.
 
@@ -18,6 +18,36 @@ The build reads everything a route renders (layout, nested layouts, page, compon
 - The page `modulepreload`s every module its entry imports. The router prefetches the HTML and modules of a link on hover, focus, and when the link enters the viewport, also for links rendered after the page loads (`/app/:id` links included). Viewport prefetch starts after the `load` event and the page's first `/_data` and `/_layout` responses, when the browser is idle, and is off when the user turns on Save-Data. The router requests the clean page URL (`/app`, not `/app/index.html`).
 - A navigation in the app to a route that needs modules not loaded yet loads them before the new page enters.
 - `pragma dev` keeps one file per module; the set of modules is the same.
+
+## Why a route loads JS
+
+`pragma build --explain [route]` tells which line pulled each runtime module into a route. Without `route`, it prints all routes.
+
+```
+/shop  JS 11.6 KB gzip
+  kernel      ← routes/_layout.html:18  {shared.cart.count}
+  list.js     ← routes/shop/_components/cart-summary/cart-summary.html:12  <for item in shared.cart.lines>
+  model.js    ← lib/components/search/search.html:1  :model="$search"
+  net.js      ← routes/shop/index.server.js  export load
+  overlay.js  ← lib/components/alert/alert.html:1  <dialog>
+  chunks
+    /assets/routes/shop/index-a6671459.js    1.7 KB  route entry, routes/shop/index.js
+    /assets/chunks/page-639a654c.js          2.8 KB  kernel
+    /assets/chunks/shared002-913f215b.js     1.5 KB  list.js, model.js, utils/text.js
+/about  static (0 B)
+```
+
+- Each module line gives the first construct that needs the module (layout, page, component or slot content, at the line you wrote). A file without a line means the whole file: a `<script>`, a store (`shared.x`, `export persist`) or a `.server.js` (`export load`, layout data).
+- `overlay.js` loads right after start, not in the first-load size.
+- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a module this route does not use, because other routes use it too.
+
+To make a route lighter:
+
+1. Run `pragma build --explain /route`.
+2. Look at the first line. If it is `kernel ← routes/_layout.html…`, the layout makes every route reactive. Move the interactive part into a component used only where it is needed, or into the page.
+3. For a per-use module (`list.js`, `model.js`, `branch.js`), ask if the construct must change after the page loads. If not, write plain HTML; a form can post with `action` instead of `:model` and `@submit`.
+4. For a large chunk, see what it bundles: move code that runs only after a click to `await import()` ("Lazy-load heavy code").
+5. Build again. When nothing is left, the route prints `static (0 B)`.
 
 ## Before the runtime
 
@@ -82,11 +112,21 @@ A navigation by the router swaps pages inside a View Transition. A full page loa
 
 After the first render, a change re-renders only what reads it: a `{}`, `:attr`, `:class`, `:show` or `:--name` binding patches itself, and a change read by `<if>`, `<for>`, `:model` or a component prop re-renders only the element that holds that block or component. A change nobody reads does nothing. An event handler does not re-render the page by itself.
 
+## Images
+
+Put images in `public/` and write the path from the site root (`<img src="/img/hero.avif" alt="...">`).
+
+- `pragma build` copies each `public/` file that a static `src`, `srcset` or `poster` names (on `<img>`, `<source>`, `<video>`) to `/assets/<folder>/<name>-<hash>.<ext>` and writes that URL in the prebuilt HTML and in the SSR output. The browser caches it as `immutable`. The file also stays at its `public/` URL. `:src` and `src="/img/{p.id}.png"` stay as written. `pragma dev` keeps the `public/` URL.
+- A static `<img>` without `width` and `height` gets both from the file header, also in `pragma dev`. With only one of them, the build adds the other in proportion. A value you write is never changed. An SVG gets a size only from numeric `width`/`height` or a `viewBox`.
+- `data:`, `http(s)://`, `//host` URLs and paths with no file in `public/` stay as written, with no size.
+- `pragma check` warns `perf/img-dimensions` on `<img :src>` without `width` and `height`: write the size (or its aspect ratio) of the images that URL shows.
+- `pragma check` warns `perf/lcp-lazy` when the first `<img>` with a static `src` in `<main data-page>` (outside `<if>`/`<for>`) has `loading="lazy"`: it is often the largest paint. Remove `loading="lazy"` from it.
+
 ## Rules
 
 - Navigate with `<a href>`. A `<button>` that calls `navigate()` gets no prefetch.
 - Match skeleton shapes to the final content.
-- Set `width` and `height` on every `<img>`. Add `loading="lazy"` below the fold. Store AVIF or WebP images in `public/`.
+- Set `width` and `height` on every `<img :src>` (static images get them from the file). Add `loading="lazy"` below the fold, never on the first image of the page. Store AVIF or WebP images in `public/`.
 - Set `font-display: swap` on custom fonts and declare them with `@font-face` in `lib/theme.css`, with the file in `public/` and a root path (`url('/fonts/x.woff2')`). The build serves the font from a hashed, immutable `/assets/` URL and preloads the fonts the first paint of each page uses (`css.md`). Do not write `<link rel="preload" as="font">` in `_layout.html`.
 - Give `<for>` a stable `key`.
 - Drive per-frame animations (scroll, drag, progress) with `frame` from `'pragma'`: read layout first, then assign state (`state.md`, "Per-frame updates").

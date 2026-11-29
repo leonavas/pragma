@@ -1605,6 +1605,7 @@ fn ssr_route_that_only_reads_server_values_ships_no_js() {
     let report = build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Prod }).unwrap_or_else(|d| panic!("{d:#?}"));
     let page = report.pages.iter().find(|p| p.pattern == "/tpl/:id").unwrap();
     assert_eq!((page.js_raw_bytes, page.js_gzip_bytes, page.js_brotli_bytes), (0, 0, 0));
+    assert!(page.pulls.is_empty() && page.chunks.is_empty(), "{page:?}");
     let manifest = fs::read_to_string(out.join("client/_pragma/manifest.json")).unwrap();
     let route: serde_json::Value = serde_json::from_str::<Vec<serde_json::Value>>(&manifest).unwrap().into_iter().find(|r| r["pattern"] == "/tpl/:id").unwrap();
     assert_eq!(route["entry"], serde_json::Value::Null, "{manifest}");
