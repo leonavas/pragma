@@ -8,6 +8,7 @@ mod directive;
 mod expand;
 mod hash;
 mod html;
+mod img;
 mod js;
 mod kernel;
 pub mod layout;
@@ -186,8 +187,9 @@ impl Writer {
     }
 }
 
-/// Files in `public/` that production CSS names with `url(/path)`: each one gets a hashed copy under
-/// `/assets/` (immutable cache) and the CSS points to it. `data:`, external, relative and unknown
+/// Files in `public/` that production CSS names with `url(/path)` or a static `<img>`/`<source>`/`<video>`
+/// names in `src`/`srcset`/`poster`: each one gets a hashed copy under `/assets/` (immutable cache) and
+/// the reference points to it. `data:`, external, relative and unknown
 /// URLs stay as written; the file stays in `public/` too.
 struct PublicAssets {
     dir: PathBuf,
@@ -205,10 +207,13 @@ impl PublicAssets {
         pragma_css::urls::map(css, |url| self.url(url, w))
     }
 
+    fn file(&self, url: &str) -> Option<PathBuf> {
+        let (rel, _) = split_public_url(url)?;
+        self.files.contains(&rel).then(|| self.dir.join(rel))
+    }
+
     fn url(&mut self, url: &str, w: &mut Writer) -> Option<String> {
-        let path = url.strip_prefix('/').filter(|p| !p.starts_with('/'))?;
-        let (path, suffix) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
-        let rel = percent_decode(path);
+        let (rel, suffix) = split_public_url(url)?;
         if !self.hashed.contains_key(&rel) {
             let copy = self.files.contains(&rel).then(|| fs::read(self.dir.join(&rel)).ok()).flatten().map(|bytes| {
                 let file = Path::new(&rel);
@@ -222,6 +227,12 @@ impl PublicAssets {
         }
         self.hashed[&rel].as_ref().map(|u| format!("{u}{suffix}"))
     }
+}
+
+fn split_public_url(url: &str) -> Option<(String, &str)> {
+    let path = url.strip_prefix('/').filter(|p| !p.starts_with('/'))?;
+    let (path, suffix) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    Some((percent_decode(path), suffix))
 }
 
 fn percent_decode(path: &str) -> String {
@@ -573,8 +584,9 @@ fn run(opts: &BuildOptions) -> (Vec<Diagnostic>, BuildReport) {
     let mut diags = std::mem::take(&mut p.diags);
     let mut report = BuildReport::default();
     let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new() };
-    let a = analyze(&p, &mut diags);
-    let client = emit_client(&p, &a, opts, &mut w, &mut report, &mut diags);
+    let mut assets = PublicAssets::new(&opts.root, &p.public_files);
+    let a = analyze(&p, &mut assets, &mut w, opts.mode == Mode::Prod, &mut diags);
+    let client = emit_client(&p, &a, opts, &mut assets, &mut w, &mut report, &mut diags);
     emit_server(&p, &a, &client, opts, &mut w, &mut report, &mut diags);
     for d in [layout::CLIENT, layout::SERVER] {
         w.prune(&opts.out_dir.join(d));
@@ -622,7 +634,7 @@ struct Analysis<'p> {
     shared_classes: BTreeSet<String>,
 }
 
-fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
+fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: bool, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
     let mut sources: HashMap<PathBuf, String> = HashMap::new();
     for f in &p.js_files {
         if let Some(s) = p.read(f) {
@@ -761,6 +773,8 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
         if !is_404 && !page.pattern.contains(':') {
             mark_current(&mut exp.body, &page.pattern, false);
         }
+        img::rewrite(&mut exp.body, assets, w, prod);
+        diags.extend(img::check(&p.files, &exp.body));
         diags.extend(a11y::check(&p.files, &exp.body));
         if p.config.webmcp {
             diags.extend(webmcp::check(&p.files, &exp.body));
@@ -927,7 +941,7 @@ struct Size {
     br: u64,
 }
 
-fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, w: &mut Writer, report: &mut BuildReport, diags: &mut Vec<Diagnostic>) -> Client {
+fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &mut PublicAssets, w: &mut Writer, report: &mut BuildReport, diags: &mut Vec<Diagnostic>) -> Client {
     let prod = opts.mode == Mode::Prod;
     let Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes } = a;
     let mut docs = Vec::with_capacity(outs.len());
@@ -957,7 +971,6 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, w: &mut Writer, r
     };
     css.push('\n');
     css.push_str(&generated.css);
-    let mut public_assets = PublicAssets::new(&opts.root, &p.public_files);
     if prod {
         match pragma_css::minify(&css) {
             Ok(m) => css = m,

@@ -56,6 +56,7 @@ Fix the root cause; do not work around a rule.
 | `html/component`, `html/unknown-component` | Follow component rules (`components.md`). |
 | `html/layout`, `html/title`, `html/head` | Follow layout and SEO rules (`routes.md`). |
 | `html/meta-description` (warning) | Write `<meta name="description">` at the top of the page (1-2 sentences on what it shows), or one in the `<head>` of `routes/_layout.html` for every page (`routes.md`). |
+| `perf/img-dimensions`, `perf/lcp-lazy` (warnings) | Write `width` and `height` on `<img :src>`. Remove `loading="lazy"` from the first image of the page (`performance.md`, "Images"). |
 | `html/css-var` | Write `:--name` in lowercase kebab-case. A static value cannot contain `;`, `{`, `}`, or `<` (`css.md`). |
 | `html/class` | Toggle classes with `.name="path"`. Do not use `:class` or `{}` in `class` (`syntax.md`). |
 | `html/interpolation` | Replace `{{ }}` and `${ }` with `{path}` (`syntax.md`). |

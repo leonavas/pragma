@@ -1,6 +1,6 @@
 # Performance
 
-Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()`, such as fonts), and unused CSS stripped.
+Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()` or a static `<img>`, `<source>` or `<video>` names, such as fonts and images), `width`/`height` on static images, and unused CSS stripped.
 
 `pragma build` prints, per route, the first-load JS (the route entry and every module it preloads) as raw, gzip and brotli bytes, and the CSS gzip size. A static route prints `0` JS. When CSS for first paint exceeds 14 kB gzip, the report marks the stylesheet as render-blocking.
 
@@ -81,11 +81,21 @@ A navigation by the router swaps pages inside a View Transition. A full page loa
 
 After the first render, a change re-renders only what reads it: a `{}`, `:attr`, `:class`, `:show` or `:--name` binding patches itself, and a change read by `<if>`, `<for>`, `:model` or a component prop re-renders only the element that holds that block or component. A change nobody reads does nothing. An event handler does not re-render the page by itself.
 
+## Images
+
+Put images in `public/` and write the path from the site root (`<img src="/img/hero.avif" alt="...">`).
+
+- `pragma build` copies each `public/` file that a static `src`, `srcset` or `poster` names (on `<img>`, `<source>`, `<video>`) to `/assets/<folder>/<name>-<hash>.<ext>` and writes that URL in the prebuilt HTML and in the SSR output. The browser caches it as `immutable`. The file also stays at its `public/` URL. `:src` and `src="/img/{p.id}.png"` stay as written. `pragma dev` keeps the `public/` URL.
+- A static `<img>` without `width` and `height` gets both from the file header, also in `pragma dev`. With only one of them, the build adds the other in proportion. A value you write is never changed. An SVG gets a size only from numeric `width`/`height` or a `viewBox`.
+- `data:`, `http(s)://`, `//host` URLs and paths with no file in `public/` stay as written, with no size.
+- `pragma check` warns `perf/img-dimensions` on `<img :src>` without `width` and `height`: write the size (or its aspect ratio) of the images that URL shows.
+- `pragma check` warns `perf/lcp-lazy` when the first `<img>` with a static `src` in `<main data-page>` (outside `<if>`/`<for>`) has `loading="lazy"`: it is often the largest paint. Remove `loading="lazy"` from it.
+
 ## Rules
 
 - Navigate with `<a href>`. A `<button>` that calls `navigate()` gets no prefetch.
 - Match skeleton shapes to the final content.
-- Set `width` and `height` on every `<img>`. Add `loading="lazy"` below the fold. Store AVIF or WebP images in `public/`.
+- Set `width` and `height` on every `<img :src>` (static images get them from the file). Add `loading="lazy"` below the fold, never on the first image of the page. Store AVIF or WebP images in `public/`.
 - Set `font-display: swap` on custom fonts and declare them with `@font-face` in `lib/theme.css`, with the file in `public/` and a root path (`url('/fonts/x.woff2')`). The build serves the font from a hashed, immutable `/assets/` URL and preloads the fonts the first paint of each page uses (`css.md`). Do not write `<link rel="preload" as="font">` in `_layout.html`.
 - Give `<for>` a stable `key`.
 - Drive per-frame animations (scroll, drag, progress) with `frame` from `'pragma'`: read layout first, then assign state (`state.md`, "Per-frame updates").
