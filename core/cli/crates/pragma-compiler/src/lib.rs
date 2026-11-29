@@ -1,5 +1,6 @@
 //! Build, analysis and directives. Contract: core/SPEC.md §2, §3, §5, §9, §10.
 mod a11y;
+mod actions;
 mod bundle;
 mod chunks;
 mod compile;
@@ -10,9 +11,11 @@ mod hash;
 mod html;
 mod js;
 mod kernel;
+mod links;
 pub mod layout;
 mod owners;
 mod prerender;
+mod pwa;
 mod project;
 mod sugar;
 mod validate;
@@ -224,7 +227,7 @@ impl PublicAssets {
     }
 }
 
-fn percent_decode(path: &str) -> String {
+pub(crate) fn percent_decode(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -648,6 +651,11 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
         .chain(p.all_components().filter_map(|c| c.module.clone().map(|m| (m, ScriptKind::Component))))
         .chain(p.stores.values().map(|f| (f.clone(), ScriptKind::Store)))
         .collect();
+    let action_calls: actions::Calls = script_kinds
+        .iter()
+        .filter(|(_, kind)| *kind != ScriptKind::Store)
+        .filter_map(|(path, _)| sources.get(path).map(|src| (path.clone(), actions::calls(src))))
+        .collect();
     for (path, kind) in script_kinds {
         let Some(src) = sources.get(&path).cloned() else { continue };
         let s = script::transform(&path, &src, kind);
@@ -755,6 +763,9 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
     let mut outs: Vec<PageOut> = Vec::new();
     let mut shared_classes: BTreeSet<String> = BTreeSet::new();
     let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().map(|pg| (pg, true))).collect();
+    let mut missing_actions = actions::Missing::default();
+    let routes = links::Routes::new(p);
+    let mut manifests = pwa::Manifests::default();
     for (page, is_404) in all_pages {
         let (mut exp, d) = expand::Expander::new(p, &scripts, &owned).page(page);
         diags.extend(d);
@@ -762,6 +773,12 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
             mark_current(&mut exp.body, &page.pattern, false);
         }
         diags.extend(a11y::check(&p.files, &exp.body));
+        routes.check(&p.files, &exp.body, diags);
+        manifests.page(p, &exp.head, diags);
+        if !is_404 {
+            let modules = page.module.iter().chain(exp.components.values().filter_map(|c| c.module.as_ref()));
+            missing_actions.page(page, modules, &action_calls, &sources);
+        }
         if p.config.webmcp {
             diags.extend(webmcp::check(&p.files, &exp.body));
         }
@@ -845,6 +862,7 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
         };
         outs.push(PageOut { page, exp, loader, ssr, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, described });
     }
+    diags.extend(missing_actions.diags());
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
 }
 

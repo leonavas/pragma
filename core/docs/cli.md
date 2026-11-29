@@ -44,6 +44,7 @@ Fix the root cause; do not work around a rule.
 | `js/derived-call` | Call derived functions in JS (`empty()`), not as bare values (`if (empty)`). |
 | `js/current-target` | Pass the element with `el` (`@click="move(event, el)"`): in a handler, `event.currentTarget` is the page root. |
 | `js/unread-state` | A store `let` changes but nothing reads it, so nothing re-renders (a counter that "forces" a render). Read the changed value itself through `shared`, or delete the `let`. |
+| `js/unknown-action` | `call('x')`/`stream('x')` runs action `x` of the current page's `.server.js`. A page or component script calls an action that a route showing it does not export (a component is checked on every route that uses it). Add `x` to `export const actions` of each route listed, or call it only from pages that have it (`data.md`). |
 | `js/dollar-in-script` | Write `x` in JS; `$x` is HTML only. |
 | `html/legacy-syntax`, `html/unknown-directive` | Use pragma syntax (`syntax.md`). Replace foreign attributes (`v-if`, `x-show`, `v-bind:href`, `on:click`, `*ngIf`, `[disabled]`, `className`) with pragma forms (`<if path>`, `:show`, `:href`, `@click`). |
 | `html/data-attribute` | Do not write `data-*` by hand. Use short forms (`{path}` instead of `data-text`), `:data-x="path"`, `.name="path"`, `aria-*`, or role/label/id. |
@@ -61,6 +62,8 @@ Fix the root cause; do not work around a rule.
 | `html/interpolation` | Replace `{{ }}` and `${ }` with `{path}` (`syntax.md`). |
 | `html/script`, `html/style-inline`, `html/on-inline` | Put at most one `<script>` (optional `type="module"`) and one `<style>` at the top level of a page or component `.html`. Replace `style="..."` with classes, or with `:--name="path"` and `var(--name)` in CSS (`css.md`). Put JSON-LD `<script type="application/ld+json">` only at the top level of a page (`routes.md`). |
 | `html/json-ld` | Fix invalid JSON or unclosed `{` in JSON-LD strings. Use `{` for a literal brace. |
+| `html/broken-link` (warning with `routes/_middleware.server.js`) | `<a href="/x">` or `<form action="/x">` matches no route, endpoint, or `public/` file. Use the suggested route or add the page (`routes.md`). |
+| `pwa/manifest`, `pwa/icon`, `pwa/theme-color` | Fix the manifest linked by `<link rel="manifest">`: valid JSON, `name`, `start_url`, `display`, 192x192 and 512x512 icons whose files exist with those sizes, and a `<meta name="theme-color">` equal to `theme_color` (`routes.md`). |
 | `css/unknown-class`, `css/arbitrary-value` | Use classes from `classes.md` or custom classes per `css.md`. |
 | `css/utility-name` | In `lib/theme.css`, do not write a rule whose selector is only a utility name (`.flex`, `.hidden:hover`). Rename the class (`css.md`). |
 | `css/unmatched-selector` (warning) | A page or component selector matches no element its owner writes (slot content, child component markup). Wrap the outside part in `:global(…)` or move the style to the writer (`css.md`). |
