@@ -383,6 +383,16 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   since pragma paints early (inline CSS) the hero showed the fallback font and swapped on every
   visit. SvelteKit/Vite hashes `url()` files the same way. Relative `url()` is not resolved: it
   means a different file inline (page URL) and external (stylesheet URL).
+- **[firm]** (2026-11-28) Static image URLs are hashed assets too. In production, a static `src`,
+  `srcset` or `poster` on `<img>`, `<source>` or `<video>` that names a file in `public/` points to
+  the same `/assets/<folder>/<name>-<hash8>.<ext>` copy as CSS `url()` (one map per build, so the
+  prebuilt HTML, the block templates and the SSR ops agree); `:src` and `{}` paths stay. A static
+  `<img>` without `width`/`height` gets them from the file header (`imagesize`; SVG only from numeric
+  `width`/`height` or `viewBox`), also in dev; a declared value is kept and the missing one follows
+  the ratio. `pragma check` warns `perf/img-dimensions` (`<img :src>` without both) and `perf/lcp-lazy`
+  (first static `<img>` of `<main data-page>`, outside blocks, with `loading="lazy"`). No automatic
+  `fetchpriority`: the council found "first image = LCP" too weak a guess. *Why:* images in `public/`
+  were served with `max-age=0, must-revalidate`, and images without size shift the layout (CLS).
 - **[firm]** (2026-11-21) Computed values (bar position, width, `--cols`, `--i/--n`) go through CSS
   custom properties: `:--name="path"` sets `--name` (Svelte `style:--name`); the CSS reads
   `var(--name)`. `false`/`null`/`undefined`/`""` remove it; a value with `;`, `{`, `}` or `<` is

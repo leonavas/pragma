@@ -860,6 +860,72 @@ fn css_urls_to_public_files_become_hashed_assets() {
     assert!(!dev.join("client/assets/fonts").exists());
 }
 
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend(b"\x08\x06\0\0\0");
+    b
+}
+
+#[test]
+fn static_images_get_hashed_urls_and_intrinsic_size() {
+    let index = "<title>Img</title>\n<img src=\"/img/hero.png\" alt=\"Hero\">\n<img src=\"/img/logo.svg\" alt=\"Logo\" width=\"60\">\n<img src=\"/img/blank.svg\" alt=\"\">\n<picture><source srcset=\"/img/hero.png 1x, /img/hero.png?v=2 2x\"><img src=\"/img/hero.png\" width=\"10\" height=\"5\" alt=\"\"></picture>\n<video poster=\"/img/hero.png\" src=\"/missing.mp4\"></video>\n<img src=\"https://cdn.example/x.png\" alt=\"x\">";
+    let item = "<title>Item</title>\n<img src=\"/img/hero.png\" alt=\"Hero\">\n<img :src=\"data.photo\" alt=\"\" width=\"4\" height=\"4\">";
+    let server = "export const ssr = true\n\nexport async function load() {\n  return { photo: '/img/hero.png' }\n}\n";
+    let t = scratch(&[
+        ("routes/index.html", index),
+        ("routes/item.html", item),
+        ("routes/item.server.js", server),
+        ("public/img/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\"></svg>"),
+        ("public/img/blank.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+    ]);
+    let app = t.0.join("app");
+    fs::write(app.join("public/img/hero.png"), png(64, 32)).unwrap();
+    let out = t.0.join("dist");
+    build(&BuildOptions { root: app.clone(), out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let client = out.join("client");
+    let html = fs::read_to_string(client.join("index.html")).unwrap();
+    let hero = hashed_url(&html, "/assets/img/hero", ".png");
+    assert_eq!(fs::read(client.join(&hero[1..])).unwrap(), png(64, 32));
+    assert!(client.join("img/hero.png").is_file(), "the public/ file stays");
+    let logo = hashed_url(&html, "/assets/img/logo", ".svg");
+    for want in [
+        format!("<img src=\"{hero}\" alt=\"Hero\" width=\"64\" height=\"32\">"),
+        format!("<img src=\"{logo}\" alt=\"Logo\" width=\"60\" height=\"30\">"),
+        format!("srcset=\"{hero} 1x, {hero}?v=2 2x\""),
+        format!("<img src=\"{hero}\" width=\"10\" height=\"5\" alt=\"\">"),
+        format!("<video poster=\"{hero}\" src=\"/missing.mp4\">"),
+        "<img src=\"https://cdn.example/x.png\" alt=\"x\">".to_string(),
+    ] {
+        assert!(html.contains(&want), "missing {want}:\n{html}");
+    }
+    let blank = hashed_url(&html, "/assets/img/blank", ".svg");
+    assert!(html.contains(&format!("<img src=\"{blank}\" alt=\"\">")), "an SVG without a clear size gets none: {html}");
+
+    let ops = ssr_ops(&out, "/item");
+    assert!(ops.contains(&hero) && ops.contains("width=\\\"64\\\""), "SSR uses the same URL: {ops}");
+    assert!(ops.contains("data.photo") && !ops.contains("\"/img/hero.png"), "{ops}");
+
+    let dev = t.0.join("dev");
+    build(&BuildOptions { root: app, out_dir: dev.clone(), mode: Mode::Dev }).unwrap();
+    let html = fs::read_to_string(dev.join("client/index.html")).unwrap();
+    assert!(html.contains("<img src=\"/img/hero.png\" alt=\"Hero\" width=\"64\" height=\"32\">"), "dev keeps public URLs: {html}");
+    assert!(!dev.join("client/assets/img").exists());
+}
+
+#[test]
+fn image_performance_warnings() {
+    let body = "<script>\n  let photo = '/a.png'\n</script>\n<img :src=\"photo\" alt=\"\">\n<img :src=\"photo\" alt=\"\" width=\"4\" :height=\"photo\">\n<img src=\"/a.png\" alt=\"\" loading=\"lazy\">";
+    let d = page(body);
+    expect(&d, "perf/img-dimensions", PAGE, 4);
+    expect(&d, "perf/lcp-lazy", PAGE, 6);
+    assert_eq!(d.iter().filter(|x| x.rule == "perf/img-dimensions").count(), 1, "{d:#?}");
+
+    let body = "<script>\n  let open = true\n</script>\n<if open><img src=\"/b.png\" alt=\"\" width=\"1\" height=\"1\"></if>\n<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\">\n<img src=\"/c.png\" alt=\"\" width=\"1\" height=\"1\" loading=\"lazy\">";
+    assert!(!page(body).iter().any(|x| x.rule.starts_with("perf/")), "the first image outside blocks is eager");
+}
+
 #[test]
 fn data_slot_is_generated() {
     expect(&page("<p data-slot=\"1\">x</p>"), "html/data-attribute", PAGE, 1);
