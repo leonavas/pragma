@@ -1897,6 +1897,34 @@ fn prod_precompression_and_speculation_rules() {
 }
 
 #[test]
+fn report_explains_what_pulled_each_runtime_module() {
+    let t = scratch(&[
+        ("routes/todos.html", "<title>Todos</title>\n<script>\n  let count = 0\n  function add() { count += 1 }\n</script>\n<button @click=\"add\">{$count}</button>\n<c-rows></c-rows>\n<dialog id=\"help\" aria-label=\"Help\"><p>Help</p></dialog>\n"),
+        ("lib/components/rows/rows.html", "<ul>\n  <for row in $rows key=row.id>\n    <li>{row.name}</li>\n  </for>\n</ul>\n"),
+        ("lib/components/rows/rows.js", "let rows = [{ id: 1, name: 'a' }]\n"),
+        ("routes/about.html", "<title>About</title>\n<h1>About</h1>\n"),
+    ]);
+    let r = build(&BuildOptions { root: t.0.join("app"), out_dir: t.0.join("dist"), mode: Mode::Prod }).unwrap();
+    let page = |pattern: &str| r.pages.iter().find(|p| p.pattern == pattern).unwrap();
+    let todos = page("/todos");
+    let pulled: Vec<(&str, String, u32, &str)> = todos.pulls.iter().map(|p| (p.module.as_str(), p.file.display().to_string(), p.line, p.construct.as_str())).collect();
+    assert_eq!(
+        pulled,
+        [
+            ("kernel", "routes/todos.html".to_string(), 6, "@click=\"add\""),
+            ("list.js", "lib/components/rows/rows.html".to_string(), 2, "<for row in $rows>"),
+            ("overlay.js", "routes/todos.html".to_string(), 8, "<dialog>"),
+        ]
+    );
+    assert_eq!(todos.chunks.iter().map(|c| c.gzip_bytes).sum::<u64>(), todos.js_gzip_bytes, "{:?}", todos.chunks);
+    assert!(todos.chunks[0].url.starts_with("/assets/routes/todos-"), "the entry comes first: {:?}", todos.chunks);
+    let contents: Vec<&str> = todos.chunks.iter().flat_map(|c| c.contents.iter().map(String::as_str)).collect();
+    assert!(contents.contains(&"kernel") && contents.contains(&"list.js") && contents.contains(&"lib/components/rows/rows.js"), "{contents:?}");
+    let about = page("/about");
+    assert!(about.pulls.is_empty() && about.chunks.is_empty() && about.js_gzip_bytes == 0, "{about:?}");
+}
+
+#[test]
 fn static_app_with_public_markdown_emits_cloudflare_worker() {
     let t = scratch(&[
         ("routes/index.html", "<title>Docs</title><h1>Docs</h1>"),

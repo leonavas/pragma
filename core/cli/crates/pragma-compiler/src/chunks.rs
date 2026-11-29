@@ -22,6 +22,8 @@ pub struct Chunks {
     pub imports: HashMap<String, Vec<String>>,
     /// URL of each route's entry chunk.
     pub routes: Vec<Option<String>>,
+    /// App and core modules bundled in each chunk, by URL.
+    pub modules: HashMap<String, Vec<PathBuf>>,
 }
 
 impl Chunks {
@@ -100,7 +102,7 @@ pub fn bundle(
 ) -> Option<Chunks> {
     let _ = fs::remove_dir_all(dir);
     if routes.iter().all(|r| r.entry.is_none()) {
-        return Some(Chunks { files: Vec::new(), imports: HashMap::new(), routes: routes.iter().map(|_| None).collect() });
+        return Some(Chunks { files: Vec::new(), imports: HashMap::new(), routes: routes.iter().map(|_| None).collect(), modules: HashMap::new() });
     }
     let src_dir = dir.join("src");
     let mut externals: BTreeSet<String> = BTreeSet::new();
@@ -194,7 +196,7 @@ pub fn bundle(
             return None;
         }
     };
-    let mut chunks = Chunks { files: Vec::new(), imports: HashMap::new(), routes: Vec::new() };
+    let mut chunks = Chunks { files: Vec::new(), imports: HashMap::new(), routes: Vec::new(), modules: HashMap::new() };
     let mut entry_urls: HashMap<String, String> = HashMap::new();
     for o in &out.assets {
         let rolldown_common::Output::Chunk(c) = o else { continue };
@@ -205,7 +207,9 @@ pub fn bundle(
             entry_urls.insert(facade.to_string(), url.clone());
         }
         let imports = c.imports.iter().map(|i| if i.starts_with('/') || i.contains("://") { i.to_string() } else { url_of(i) }).collect();
-        chunks.imports.insert(url, imports);
+        chunks.imports.insert(url.clone(), imports);
+        let bundled = c.modules.keys.iter().zip(&c.modules.values).filter(|(_, m)| m.rendered_byte_length() > 0).filter_map(|(id, _)| Path::new(id.as_str()).strip_prefix(&src_dir).ok().map(Path::to_path_buf));
+        chunks.modules.insert(url, bundled.collect());
         chunks.files.push((c.filename.to_string(), c.code.clone()));
     }
     chunks.routes = route_entries.into_iter().map(|e| e.and_then(|e| entry_urls.get(&e).cloned())).collect();

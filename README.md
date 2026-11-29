@@ -102,6 +102,7 @@ text.
 | `pragma dev` | Runs the dev server with live reload (port 5180). |
 | `pragma check [--strict]` | Checks JS, HTML, CSS, accessibility and WebMCP tools. |
 | `pragma build` | Builds `dist/`. |
+| `pragma build --explain [route]` | Shows which line pulled each JS module into each route. |
 | `pragma serve` | Serves `dist/` as in production (port 3000). |
 | `pragma upgrade` | Syncs `.pragma/` in an app with the installed CLI version. |
 | `pragma self-update [version]` | Updates the CLI binary from GitHub Releases. |

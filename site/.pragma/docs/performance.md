@@ -18,6 +18,36 @@ The build reads everything a route renders (layout, nested layouts, page, compon
 - A navigation in the app to a route that needs modules not loaded yet loads them before the new page enters.
 - `pragma dev` keeps one file per module; the set of modules is the same.
 
+## Why a route loads JS
+
+`pragma build --explain [route]` tells which line pulled each runtime module into a route. Without `route`, it prints all routes.
+
+```
+/shop  JS 11.6 KB gzip
+  kernel      ← routes/_layout.html:18  {shared.cart.count}
+  list.js     ← routes/shop/_components/cart-summary/cart-summary.html:12  <for item in shared.cart.lines>
+  model.js    ← lib/components/search/search.html:1  :model="$search"
+  net.js      ← routes/shop/index.server.js  export load
+  overlay.js  ← lib/components/alert/alert.html:1  <dialog>
+  chunks
+    /assets/routes/shop/index-a6671459.js    1.7 KB  route entry, routes/shop/index.js
+    /assets/chunks/page-639a654c.js          2.8 KB  kernel
+    /assets/chunks/shared002-913f215b.js     1.5 KB  list.js, model.js, utils/text.js
+/about  static (0 B)
+```
+
+- Each module line gives the first construct that needs the module (layout, page, component or slot content, at the line you wrote). A file without a line means the whole file: a `<script>`, a store (`shared.x`, `export persist`) or a `.server.js` (`export load`, layout data).
+- `overlay.js` loads right after start, not in the first-load size.
+- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a module this route does not use, because other routes use it too.
+
+To make a route lighter:
+
+1. Run `pragma build --explain /route`.
+2. Look at the first line. If it is `kernel ← routes/_layout.html…`, the layout makes every route reactive. Move the interactive part into a component used only where it is needed, or into the page.
+3. For a per-use module (`list.js`, `model.js`, `branch.js`), ask if the construct must change after the page loads. If not, write plain HTML; a form can post with `action` instead of `:model` and `@submit`.
+4. For a large chunk, see what it bundles: move code that runs only after a click to `await import()` ("Lazy-load heavy code").
+5. Build again. When nothing is left, the route prints `static (0 B)`.
+
 ## Before the runtime
 
 The page paints from prebuilt HTML before its JS runs. In that window:

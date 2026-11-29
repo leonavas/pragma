@@ -679,6 +679,12 @@ entries hold only the what and the why.
 - **[firm]** `pragma build` prints first-load JS per route (entry + its modulepreload list) as
   raw, gzip and brotli; a static route prints `0`. Information only, no budget. *Why:* the claim
   is "JS in proportion to interaction"; it must be measured per route, not asserted.
+- **[firm]** (2026-11-28) `pragma build --explain [route]` prints, per route, the first construct
+  (file:line, as written) that pulled in the kernel and each runtime module, and each first-load
+  chunk with its gzip size and what it bundles; a route without JS prints `static (0 B)`. The
+  origin comes from the same scan that picks the modules, so it cannot disagree with the build.
+  The default output does not change. *Why:* the size table says how much JS a route loads, not
+  why; an agent needs the line to change to make a route lighter or static.
 - **[firm]** No mangle-props or terser. *Why:* size comes from shipping fewer modules, not from
   unreadable output.
 

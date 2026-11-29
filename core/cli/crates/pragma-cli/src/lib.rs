@@ -20,6 +20,7 @@ usage:
   pragma dev [--port 5180] [--host 127.0.0.1]   dev server with live reload
              [--cf]                             (--cf: .server.js gets the root wrangler.jsonc bindings)
   pragma build [--allow-outdated-core]          build dist/ for production (stops if .pragma/ is outdated)
+               [--explain [route]]              (--explain: what pulled each JS module into each route)
   pragma check [--strict]                       check HTML, CSS and JS (--strict: warnings become errors)
   pragma serve [--port 3000] [--host 127.0.0.1] serve dist/ as in production
   pragma upgrade                                update .pragma/ (runtime, docs, base.css) to this version
@@ -49,7 +50,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
         "new" => cmd_new(rest),
         "dev" => cmd_dev(rest),
-        "build" => parse(rest, &[], &["allow-outdated-core"]).and_then(|a| no_positional(&a).and_then(|_| cmd_build(a.flag("allow-outdated-core")))),
+        "build" => cmd_build(rest),
         "check" => parse(rest, &[], &["strict"]).and_then(|a| no_positional(&a).and_then(|_| cmd_check(a.flag("strict")))),
         "serve" => cmd_serve(rest),
         "upgrade" => parse(rest, &[], &[]).and_then(|a| no_positional(&a)).and_then(|_| cmd_upgrade()),
@@ -152,9 +153,24 @@ fn cmd_dev(args: &[String]) -> Result<i32, String> {
     Ok(runtime()?.block_on(dev::run(root, &args.host(), port, cf_config)))
 }
 
-fn cmd_build(allow_outdated_core: bool) -> Result<i32, String> {
+/// `None`: no `--explain`; `Some(None)`: explain every route; `Some(Some(route))`: one route.
+fn explain_arg(args: &Args) -> Result<Option<Option<String>>, String> {
+    if !args.flag("explain") {
+        no_positional(args)?;
+        return Ok(None);
+    }
+    match args.positional.as_slice() {
+        [] => Ok(Some(None)),
+        [route] => Ok(Some(Some(route.clone()))),
+        [_, extra, ..] => Err(format!("unexpected argument '{extra}'")),
+    }
+}
+
+fn cmd_build(args: &[String]) -> Result<i32, String> {
+    let args = parse(args, &[], &["allow-outdated-core", "explain"])?;
+    let explain = explain_arg(&args)?;
     let root = app_root()?;
-    match upgrade::build_gate(&root, allow_outdated_core) {
+    match upgrade::build_gate(&root, args.flag("allow-outdated-core")) {
         Ok(warning) => print_diagnostics(&root, warning.as_slice()),
         Err((error, message)) => {
             print_diagnostics(&root, &[error]);
@@ -168,6 +184,10 @@ fn cmd_build(allow_outdated_core: bool) -> Result<i32, String> {
             print_diagnostics(&root, &report.warnings);
             print_summary(&report);
             println!("{}", report::out().dim(&format!("dist/ built in {} ms", started.elapsed().as_millis())));
+            if let Some(route) = explain {
+                println!();
+                print!("{}", report::explain(&report, route.as_deref())?);
+            }
             Ok(0)
         }
         Err(diagnostics) => {
@@ -283,7 +303,7 @@ fn no_positional(args: &Args) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_status, parse};
+    use super::{check_status, explain_arg, parse};
     use pragma_diag::Diagnostic;
 
     #[test]
@@ -295,6 +315,16 @@ mod tests {
         assert_eq!(parse(&args(&["--strict=1"]), &[], &["strict"]).err().unwrap(), "unknown option '--strict'");
         assert_eq!(parse(&args(&["--strict"]), &["port"], &[]).err().unwrap(), "missing value for '--strict'");
         assert_eq!(parse(&args(&["--port=1", "x"]), &["port"], &[]).unwrap().positional, ["x"]);
+    }
+
+    #[test]
+    fn explain_takes_an_optional_route() {
+        let explain = |list: &[&str]| explain_arg(&parse(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[], &["allow-outdated-core", "explain"]).unwrap());
+        assert_eq!(explain(&[]), Ok(None));
+        assert_eq!(explain(&["--explain"]), Ok(Some(None)));
+        assert_eq!(explain(&["--explain", "/todos"]), Ok(Some(Some("/todos".into()))));
+        assert_eq!(explain(&["/todos"]), Err("unexpected argument '/todos'".into()));
+        assert_eq!(explain(&["--explain", "/a", "/b"]), Err("unexpected argument '/b'".into()));
     }
 
     #[test]

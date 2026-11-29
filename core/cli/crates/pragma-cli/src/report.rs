@@ -120,6 +120,39 @@ pub fn print_summary(report: &BuildReport) {
     println!("{} page(s){server}", report.pages.len());
 }
 
+/// `pragma build --explain [route]`: per route, the construct that pulled each runtime module in and
+/// the first-load chunks with their gzip size; a route without JS is one `static (0 B)` line.
+pub fn explain(report: &BuildReport, route: Option<&str>) -> Result<String, String> {
+    let pages: Vec<_> = report.pages.iter().filter(|p| route.is_none_or(|r| p.pattern == r)).collect();
+    if let (Some(r), true) = (route, pages.is_empty()) {
+        let all: Vec<&str> = report.pages.iter().map(|p| p.pattern.as_str()).collect();
+        return Err(format!("no route '{r}'; routes: {}", all.join(", ")));
+    }
+    let mut out = String::new();
+    for page in pages {
+        if page.chunks.is_empty() {
+            out.push_str(&format!("{}  static (0 B)\n", page.pattern));
+            continue;
+        }
+        out.push_str(&format!("{}  JS {} gzip\n", page.pattern, kb(page.js_gzip_bytes)));
+        let width = page.pulls.iter().map(|p| p.module.len()).max().unwrap_or(0);
+        for p in &page.pulls {
+            let at = if p.line > 0 { format!("{}:{}", p.file.display(), p.line) } else { p.file.display().to_string() };
+            out.push_str(&format!("  {:width$}  ← {at}  {}\n", p.module, p.construct));
+        }
+        out.push_str("  chunks\n");
+        let width = page.chunks.iter().map(|c| c.url.len()).max().unwrap_or(0);
+        for (i, c) in page.chunks.iter().enumerate() {
+            let mut contents = c.contents.clone();
+            if i == 0 {
+                contents.insert(0, "route entry".into());
+            }
+            out.push_str(&format!("    {:width$}  {:>8}  {}\n", c.url, kb(c.gzip_bytes), contents.join(", ")));
+        }
+    }
+    Ok(out)
+}
+
 /// OTel JSON record (one per line, as `.pragma/server/log.js` prints) to a readable line.
 pub fn format_log(line: &str, paint: Paint) -> String {
     let Ok(Value::Object(rec)) = serde_json::from_str::<Value>(line) else { return line.to_owned() };
@@ -192,6 +225,33 @@ fn text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explains_routes_and_rejects_unknown_ones() {
+        use pragma_compiler::{ChunkReport, PageReport, Pull};
+        let todos = PageReport {
+            pattern: "/todos".into(),
+            js_gzip_bytes: 3072,
+            pulls: vec![
+                Pull { module: "kernel".into(), file: "routes/_layout.html".into(), line: 14, construct: "@click=\"toggleMenu\"".into() },
+                Pull { module: "net.js".into(), file: "routes/todos.server.js".into(), line: 0, construct: "export load".into() },
+            ],
+            chunks: vec![
+                ChunkReport { url: "/assets/routes/todos-1.js".into(), gzip_bytes: 1024, contents: vec!["routes/todos.js".into()] },
+                ChunkReport { url: "/assets/chunks/page-2.js".into(), gzip_bytes: 2048, contents: vec!["kernel".into(), "net.js".into()] },
+            ],
+            ..PageReport::default()
+        };
+        let about = PageReport { pattern: "/about".into(), ..PageReport::default() };
+        let report = BuildReport { pages: vec![todos, about], ..BuildReport::default() };
+        let all = explain(&report, None).unwrap();
+        assert_eq!(
+            all,
+            "/todos  JS 3.0 KB gzip\n  kernel  ← routes/_layout.html:14  @click=\"toggleMenu\"\n  net.js  ← routes/todos.server.js  export load\n  chunks\n    /assets/routes/todos-1.js    1.0 KB  route entry, routes/todos.js\n    /assets/chunks/page-2.js     2.0 KB  kernel, net.js\n/about  static (0 B)\n"
+        );
+        assert_eq!(explain(&report, Some("/about")).unwrap(), "/about  static (0 B)\n");
+        assert_eq!(explain(&report, Some("/nope")).unwrap_err(), "no route '/nope'; routes: /todos, /about");
+    }
 
     #[test]
     fn formats_otel_record() {

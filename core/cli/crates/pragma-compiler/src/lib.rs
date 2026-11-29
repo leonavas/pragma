@@ -7,6 +7,7 @@ mod compile;
 mod deps;
 mod directive;
 mod expand;
+mod explain;
 mod hash;
 mod html;
 mod img;
@@ -22,6 +23,7 @@ mod sugar;
 mod validate;
 mod webmcp;
 
+pub use explain::{ChunkReport, Pull};
 use pragma_diag::{Diagnostic, Severity};
 use pragma_jslint::script::{self, ScriptInfo, ScriptKind};
 use pragma_css::scope::owner_selector;
@@ -56,6 +58,10 @@ pub struct PageReport {
     pub css_gzip_bytes: u64,
     /// Styles needed for first paint, gzip.
     pub critical_css_gzip_bytes: u64,
+    /// The construct that pulled each runtime module in; empty for a static route.
+    pub pulls: Vec<Pull>,
+    /// First-load JS files (entry first), with what each bundles.
+    pub chunks: Vec<ChunkReport>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -560,10 +566,6 @@ const PL: &str = "<script>self.__pl=fetch('/_layout'+location.pathname+location.
 const THEME: &str = "<script>try{document.documentElement.dataset.theme=localStorage.getItem('pragma:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch{}</script>";
 const SPECULATION_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/_*"}},{"not":{"selector_matches":"[data-reload]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-fn any_element(nodes: &[html::Node], f: &impl Fn(&html::Element) -> bool) -> bool {
-    nodes.iter().any(|n| matches!(n, html::Node::Element(e) if f(e) || any_element(&e.children, f)))
-}
-
 /// `aria-current="page"` on links `href="/path"` to the page itself (the router keeps it updated).
 /// Layout block and self-call bodies are left alone: the runtime renders them from the module of
 /// the page the app booted on, on every later page too.
@@ -797,7 +799,8 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             diags.extend(webmcp::check(&p.files, &exp.body));
         }
         webmcp::strip_notool(&mut exp.body);
-        let overlays = any_element(&exp.body, &|e| e.is("dialog") || e.has("popover"));
+        let overlay_el = explain::overlay_origin(&exp.body);
+        let overlays = overlay_el.is_some();
         kernel::mark_disabled(&mut exp.body);
         let (loader, ssr) = match page.server.as_ref().and_then(|s| sources.get(s)) {
             Some(src) => {
@@ -864,7 +867,10 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             sc.page_classes
         };
         let mut bodies = compile::hoist(&mut exp.body);
-        let scan = kernel::scan(&exp.body, &bodies);
+        let mut scan = kernel::scan(&exp.body, &bodies);
+        if let Some(x) = overlay_el {
+            scan.origins.insert("overlay.js", x);
+        }
         let reactive = scan.directive || page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || loader || overlays;
         // a control with @open/@close is enabled once overlay.js is in: the route loads it at start
         let overlays = overlays || scan.opens;
@@ -1055,9 +1061,11 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     // the entry of each reactive route (kernel-per-route §3.1, §4)
     let mut missing: BTreeSet<&str> = BTreeSet::new();
     let mut entries: Vec<Option<kernel::Entry>> = Vec::with_capacity(outs.len());
+    let mut pulls: Vec<Vec<Pull>> = Vec::with_capacity(outs.len());
     for (o, rc) in outs.iter().zip(&route_css) {
         let Some(described) = &o.described else {
             entries.push(None);
+            pulls.push(Vec::new());
             continue;
         };
         let persists = |f: &PathBuf| sources.get(f).is_some_and(|src| pragma_jslint::exported_names(src).iter().any(|n| n == "persist"));
@@ -1078,6 +1086,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
                 missing.insert(file);
             }
         }
+        pulls.push(explain::pulls(p, o, &uses, &stores));
         let (t, d) = compile::body_tables(&o.bodies, prod);
         entries.push(Some(kernel::Entry::new(kernel::EntryInput {
             framework: &p.framework,
@@ -1226,6 +1235,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         }
     }
     let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| k.starts_with("node_modules")).map(|(k, u)| (u.as_str(), k)).collect();
+    let url_paths: HashMap<&str, &PathBuf> = urls.iter().map(|(k, u)| (u.as_str(), k)).collect();
     let mut sizes: HashMap<String, Size> = HashMap::new();
     let mut size_of = |u: &str| -> Size {
         *sizes.entry(u.to_string()).or_insert_with(|| {
@@ -1367,7 +1377,24 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         report.css_gzip_bytes = report.css_gzip_bytes.max(total_css_gz);
         if !o.is_404 {
             manifest.push(json!({ "pattern": o.page.pattern, "html": html_url, "entry": entry_url, "modules": module_urls, "loader": o.loader, "ssr": o.ssr }));
-            report.pages.push(PageReport { pattern: o.page.pattern.clone(), js_raw_bytes: first.raw, js_gzip_bytes: first.gz, js_brotli_bytes: first.br, css_gzip_bytes: total_css_gz, critical_css_gzip_bytes: blocking_gz });
+            let chunks = entry_url
+                .iter()
+                .chain(&module_urls)
+                .map(|u| {
+                    let modules = chunked.as_ref().and_then(|c| c.modules.get(u).cloned()).or_else(|| url_paths.get(u.as_str()).map(|m| vec![(*m).clone()])).unwrap_or_default();
+                    ChunkReport { url: u.clone(), gzip_bytes: size_of(u).gz, contents: explain::contents(&p.framework, &modules) }
+                })
+                .collect();
+            report.pages.push(PageReport {
+                pattern: o.page.pattern.clone(),
+                js_raw_bytes: first.raw,
+                js_gzip_bytes: first.gz,
+                js_brotli_bytes: first.br,
+                css_gzip_bytes: total_css_gz,
+                critical_css_gzip_bytes: blocking_gz,
+                pulls: std::mem::take(&mut pulls[i]),
+                chunks,
+            });
         }
         docs.push(doc);
     }
