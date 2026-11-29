@@ -175,8 +175,10 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   after the click (v3chat). A failed navigation is a full page load, so nothing reverts.
 - **[firm]** (2026-11-28) `pragma check` reports a literal local `<a href>` / `<form action>`
   that matches no route, endpoint or `public/` file (`html/broken-link`, closest route as fix);
-  a warning when `routes/_middleware.server.js` exists. *Why:* a typo in a link is found only by
-  clicking it; middleware can answer any path, so there it is only a hint.
+  a warning when `routes/_middleware.server.js` exists, and no report for a path the middleware
+  names as a string literal (exact, or a literal prefix ending in `/`). *Why:* a typo in a link is
+  found only by clicking it; middleware can answer any path, so there it is only a hint, and
+  `--strict` must not fail on `/logout` answered by the middleware.
 - **[firm]** (2026-11-28) PWA: a `<link rel="manifest">` turns on manifest checks
   (`pwa/manifest`, `pwa/icon`, `pwa/theme-color`: fields, 192/512 icons with real pixel sizes,
   theme-color). No flag, no config, no JS, and no service worker. *Why:* installability fails

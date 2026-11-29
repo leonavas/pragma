@@ -2438,3 +2438,14 @@ fn local_links_must_resolve_to_a_route_or_file() {
     assert_eq!(found.len(), 2, "{d:#?}");
     assert!(found.iter().all(|x| x.severity == Severity::Warning));
 }
+
+#[test]
+fn links_named_in_the_middleware_resolve() {
+    let page = "<title>Home</title>\n<a href=\"/logout\">Out</a>\n<a href=\"/auth/callback?code=1\">Auth</a>\n<a href=\"/admin\">Admin</a>\n<a href=\"/shp\">Shop</a>\n";
+    let middleware = "export async function handle({ url, next }) {\n  if (url.pathname === '/logout') return Response.redirect('/', 303)\n  if (url.pathname.startsWith(\"/auth/\")) return next()\n  if (url.pathname === `/admin`) return new Response('no', { status: 403 })\n  return next()\n}\n";
+    let d = check_with(&[(PAGE, Some(page)), ("routes/_middleware.server.js", Some(middleware))]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "html/broken-link").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    expect(&d, "html/broken-link", PAGE, 5);
+    assert_eq!(found[0].severity, Severity::Warning);
+}

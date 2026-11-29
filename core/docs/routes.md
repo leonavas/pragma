@@ -135,7 +135,7 @@ export async function load({ params, request }) {
 - Do not put `canonical` or `og:url` in the layout.
 - Do not place `<meta>` or `<link>` outside the page top level or root layout `<head>` (`html/head`).
 - The router updates `<title>`, `<meta>`, and `<link>` on every navigation.
-- `pragma check` reports `<a href="/x">` and `<form action="/x">` that match no route, endpoint, or `public/` file (`html/broken-link`, with the closest route). `?query` and `#hash` are ignored; `:href` is not checked. With `routes/_middleware.server.js` it is a warning.
+- `pragma check` reports `<a href="/x">` and `<form action="/x">` that match no route, endpoint, or `public/` file (`html/broken-link`, with the closest route). `?query` and `#hash` are ignored; `:href` is not checked. With `routes/_middleware.server.js` it is a warning, and a path the middleware names as a string literal (`'/logout'`, or a prefix ending in `/` such as `'/auth/'`) counts as resolved.
 
 ## Installable app (PWA)
 

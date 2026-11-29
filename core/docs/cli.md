@@ -64,7 +64,7 @@ Fix the root cause; do not work around a rule.
 | `html/interpolation` | Replace `{{ }}` and `${ }` with `{path}` (`syntax.md`). |
 | `html/script`, `html/style-inline`, `html/on-inline` | Put at most one `<script>` (optional `type="module"`) and one `<style>` at the top level of a page or component `.html`. Replace `style="..."` with classes, or with `:--name="path"` and `var(--name)` in CSS (`css.md`). Put JSON-LD `<script type="application/ld+json">` only at the top level of a page (`routes.md`). |
 | `html/json-ld` | Fix invalid JSON or unclosed `{` in JSON-LD strings. Use `{` for a literal brace. |
-| `html/broken-link` (warning with `routes/_middleware.server.js`) | `<a href="/x">` or `<form action="/x">` matches no route, endpoint, or `public/` file. Use the suggested route or add the page (`routes.md`). |
+| `html/broken-link` (warning with `routes/_middleware.server.js`) | `<a href="/x">` or `<form action="/x">` matches no route, endpoint, `public/` file, or string literal in the middleware (`'/x'`, or a prefix ending in `/`). Use the suggested route or add the page (`routes.md`). |
 | `pwa/manifest`, `pwa/icon`, `pwa/theme-color` | Fix the manifest linked by `<link rel="manifest">`: valid JSON, `name`, `start_url`, `display`, 192x192 and 512x512 icons whose files exist with those sizes, and a `<meta name="theme-color">` equal to `theme_color` (`routes.md`). |
 | `css/unknown-class`, `css/arbitrary-value` | Use classes from `classes.md` or custom classes per `css.md`. |
 | `css/utility-name` | In `lib/theme.css`, do not write a rule whose selector is only a utility name (`.flex`, `.hidden:hover`). Rename the class (`css.md`). |

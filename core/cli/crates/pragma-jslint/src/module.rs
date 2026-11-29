@@ -1,6 +1,6 @@
 use crate::{LineIndex, parse, static_specifier};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral};
+use oxc_ast::ast::{CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral, TemplateLiteral};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
@@ -321,4 +321,26 @@ pub fn action_names(source: &str) -> Option<Vec<String>> {
             ObjectPropertyKind::SpreadProperty(_) => None,
         })
         .collect()
+}
+
+pub fn string_literals(source: &str) -> Vec<String> {
+    struct Found(Vec<String>);
+    impl<'a> Visit<'a> for Found {
+        fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+            if let Some(value) = it.value.as_str() {
+                self.0.push(value.to_string());
+            }
+        }
+        fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+            if it.expressions.is_empty() {
+                self.0.push(it.quasis[0].value.raw.to_string());
+            }
+            walk::walk_template_literal(self, it);
+        }
+    }
+    let allocator = Allocator::default();
+    let ret = parse(&allocator, source);
+    let mut found = Found(Vec::new());
+    found.visit_program(&ret.program);
+    found.0
 }

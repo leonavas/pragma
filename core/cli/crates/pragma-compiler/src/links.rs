@@ -11,13 +11,15 @@ pub struct Routes {
     patterns: Vec<String>,
     public: HashSet<String>,
     rewritten: bool,
+    middleware_paths: Vec<String>,
 }
 
 impl Routes {
     pub fn new(p: &Project) -> Self {
         let patterns = p.pages.iter().map(|pg| pg.pattern.clone()).chain(p.endpoints.iter().map(|e| e.pattern.clone())).collect();
         let public = p.public_files.iter().filter_map(|f| f.strip_prefix("public").ok()).map(|f| format!("/{}", rel_str(f))).collect();
-        Routes { patterns, public, rewritten: p.middleware.is_some() }
+        let middleware_paths = p.middleware.as_deref().and_then(|m| p.read(m)).map(|src| pragma_jslint::string_literals(&src)).unwrap_or_default();
+        Routes { patterns, public, rewritten: p.middleware.is_some(), middleware_paths }
     }
 
     fn resolves(&self, path: &str) -> bool {
@@ -27,6 +29,12 @@ impl Routes {
                 let want: Vec<&str> = pattern.split('/').collect();
                 want.len() == segs.len() && want.iter().zip(&segs).all(|(w, s)| w == s || (w.starts_with(':') && !s.is_empty()))
             })
+    }
+
+    fn named_in_middleware(&self, path: &str) -> bool {
+        self.middleware_paths.iter().any(|lit| {
+            lit.starts_with('/') && (lit.trim_end_matches('/') == path || (lit.len() > 1 && lit.ends_with('/') && path.starts_with(lit.as_str())))
+        })
     }
 
     fn nearest(&self, path: &str) -> Option<&str> {
@@ -44,6 +52,7 @@ impl Routes {
             if let Some(a) = target
                 && let Some(path) = a.value.as_deref().and_then(local_path)
                 && !self.resolves(&path)
+                && !self.named_in_middleware(&path)
             {
                 out.push(self.diag(files, e, a.pos, &path));
             }
