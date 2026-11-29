@@ -64,6 +64,7 @@ function capture(t) {
 }
 
 const get = (path, init) => handler.fetch(new Request('http://x' + path, init), {})
+const post = (path, body, headers) => get(path, { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } })
 
 test('static beats param and params are decoded', () => {
   const table = sortRoutes(routes)
@@ -111,23 +112,63 @@ test('GET /_data for a route without load or unknown route is 404', async (t) =>
 
 test('POST /_action calls the action with JSON input', async (t) => {
   capture(t)
-  const res = await get('/_action/shop/7/save', { method: 'POST', body: JSON.stringify({ qty: 2 }) })
+  const res = await post('/_action/shop/7/save', JSON.stringify({ qty: 2 }))
   assert.equal(res.status, 200)
   assert.deepEqual(await res.json(), { ok: true, id: '7', input: { qty: 2 } })
-  const empty = await get('/_action/shop/7/save', { method: 'POST' })
+  const empty = await post('/_action/shop/7/save')
   assert.deepEqual(await empty.json(), { ok: true, id: '7', input: null })
 })
 
 test('/_action: unknown 404, invalid JSON 400, GET 405, error 500', async (t) => {
   capture(t)
-  assert.equal((await get('/_action/shop/7/delete', { method: 'POST', body: '{}' })).status, 404)
-  assert.equal((await get('/_action/shop/7/toString', { method: 'POST', body: '{}' })).status, 404)
-  assert.equal((await get('/_action/nothing/save', { method: 'POST', body: '{}' })).status, 404)
-  assert.equal((await get('/_action/shop/7/save', { method: 'POST', body: '{x' })).status, 400)
+  assert.equal((await post('/_action/shop/7/delete', '{}')).status, 404)
+  assert.equal((await post('/_action/shop/7/toString', '{}')).status, 404)
+  assert.equal((await post('/_action/nothing/save', '{}')).status, 404)
+  assert.equal((await post('/_action/shop/7/save', '{x')).status, 400)
   assert.equal((await get('/_action/shop/7/save')).status, 405)
-  const res = await get('/_action/shop/7/fail', { method: 'POST', body: '{}' })
+  const res = await post('/_action/shop/7/fail', '{}')
   assert.equal(res.status, 500)
   assert.deepEqual(await res.json(), { error: { message: 'it failed' } })
+})
+
+test('/_action refuses cross-site requests with 403', async (t) => {
+  capture(t)
+  for (const site of ['cross-site', 'same-site']) {
+    const res = await post('/_action/shop/7/save', '{}', { 'sec-fetch-site': site })
+    assert.equal(res.status, 403)
+    assert.deepEqual(await res.json(), { error: { message: 'Cross-origin action requests are not allowed' } })
+  }
+  assert.equal((await post('/_action/shop/7/save', '{}', { origin: 'https://evil.test' })).status, 403)
+  assert.equal((await post('/_action/shop/7/save', '{}', { origin: 'null' })).status, 403)
+  assert.equal((await post('/_action/shop/7/save', '{}', { 'sec-fetch-site': 'cross-site', origin: 'http://x' })).status, 403)
+})
+
+test('/_action accepts same-origin requests and clients without browser headers', async (t) => {
+  capture(t)
+  assert.equal((await post('/_action/shop/7/save', '{}', { 'sec-fetch-site': 'same-origin' })).status, 200)
+  assert.equal((await post('/_action/shop/7/save', '{}', { 'sec-fetch-site': 'none' })).status, 200)
+  assert.equal((await post('/_action/shop/7/save', '{}', { origin: 'http://x' })).status, 200)
+  assert.equal((await post('/_action/shop/7/save', '{}', { origin: 'https://x' })).status, 200)
+  assert.equal((await post('/_action/shop/7/save', '{}')).status, 200)
+})
+
+test('/_action requires Content-Type application/json (415)', async (t) => {
+  capture(t)
+  const form = await get('/_action/shop/7/save', { method: 'POST', body: 'qty=2', headers: { 'content-type': 'application/x-www-form-urlencoded' } })
+  assert.equal(form.status, 415)
+  assert.deepEqual(await form.json(), { error: { message: 'Action requests must send Content-Type: application/json' } })
+  assert.equal((await get('/_action/shop/7/save', { method: 'POST', body: '{}' })).status, 415)
+  assert.equal((await get('/_action/shop/7/save', { method: 'POST' })).status, 415)
+  assert.equal((await post('/_action/shop/7/save', '{}', { 'content-type': 'Application/JSON; charset=utf-8' })).status, 200)
+})
+
+test('/_action refuses before middleware runs', async (t) => {
+  capture(t)
+  let ran = false
+  const guarded = createHandler({ routes, middleware: ({ next }) => ((ran = true), next()) })
+  const res = await guarded.fetch(new Request('http://x/_action/shop/7/save', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' } }), {})
+  assert.equal(res.status, 403)
+  assert.equal(ran, false)
 })
 
 test('SSR: renders into <main data-page>, escapes and embeds pragma-data', async (t) => {
@@ -483,7 +524,7 @@ test('platform helpers db, kv, files are passed to load and actions and undefine
   // Absent bindings -> db, kv, files are undefined
   const absentData = await (await h.fetch(new Request('http://x/_data/items/1'), {})).json()
   assert.deepEqual(absentData, { data: { present: false, hasEnv: true } })
-  const absentAction = await (await h.fetch(new Request('http://x/_action/items/1/save', { method: 'POST', body: '{}' }), {})).json()
+  const absentAction = await (await h.fetch(new Request('http://x/_action/items/1/save', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }), {})).json()
   assert.deepEqual(absentAction, { present: false })
 
   // Present bindings (using BUCKET alias for files)
@@ -492,7 +533,7 @@ test('platform helpers db, kv, files are passed to load and actions and undefine
   assert.deepEqual(dataRes, {
     data: { present: true, row: { id: '42' }, rows: [{ id: 1 }, { id: 2 }], last: '42', file: 'hello' },
   })
-  const actionRes = await (await h.fetch(new Request('http://x/_action/items/42/save', { method: 'POST', body: JSON.stringify({ name: 'x' }) }), env)).json()
+  const actionRes = await (await h.fetch(new Request('http://x/_action/items/42/save', { method: 'POST', body: JSON.stringify({ name: 'x' }), headers: { 'content-type': 'application/json' } }), env)).json()
   assert.deepEqual(actionRes, { present: true, success: true, last: null, file: null })
 
   // SSR load also receives db, kv, files
