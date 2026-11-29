@@ -602,6 +602,13 @@ entries hold only the what and the why.
   with a cross-document view transition (`@view-transition { navigation: auto; }`) and
   Speculation Rules. *Why:* the boot ran on pages with nothing to do; the platform already
   navigates and animates between documents.
+- **[firm]** (2026-11-28) An `ssr` route whose closure only reads `data`, `params`, `query`,
+  `layout` and `page` (no `@event`, `:model`, script, store, overlay, self-call; layout and
+  block bodies included) is static too: the server renders the whole `<body>` from ops (the
+  worker route gets `whole: true`), with no entry, modulepreload, descriptors or `pragma-data`;
+  on a `load` error it renders `page.error` itself. Unknown constructs keep the route reactive.
+  No API, no flag. *Why:* the client had nothing to do but read data the server already
+  rendered, and the data went twice.
 - **[firm]** No feature flags: the build computes per route (layout, nested layouts, page,
   components, slots, stores, block bodies, server loaders, CSS) which runtime modules the route
   uses and generates one entry module that imports only those. Rolldown shares chunks between

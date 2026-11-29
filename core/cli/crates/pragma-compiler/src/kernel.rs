@@ -108,6 +108,67 @@ fn scan_nodes(nodes: &[Node], s: &mut Scan) {
     }
 }
 
+/// Roots the server knows on every request without running a script.
+const SERVER_ROOTS: &[&str] = &["data", "params", "query", "layout", "page"];
+
+/// An `ssr` route whose closure (after `compile::hoist`) only reads server values: the server
+/// renders all of it, so the route ships no JS. Any construct it does not know keeps it reactive.
+pub fn server_only(body: &[Node], bodies: &[Element]) -> bool {
+    let tpls: HashMap<&str, &Element> = bodies.iter().filter_map(|t| Some((t.value("data-tpl")?, t))).collect();
+    tpls.len() == bodies.len() && nodes_server_only(body, &tpls, &mut Vec::new())
+}
+
+fn nodes_server_only(nodes: &[Node], tpls: &HashMap<&str, &Element>, vars: &mut Vec<String>) -> bool {
+    nodes.iter().all(|n| match n {
+        Node::Element(e) => element_server_only(e, tpls, vars),
+        _ => true,
+    })
+}
+
+fn element_server_only(e: &Element, tpls: &HashMap<&str, &Element>, vars: &mut Vec<String>) -> bool {
+    let known = |vars: &[String], p: &str| {
+        let r = directive::root(p);
+        SERVER_ROOTS.contains(&r) || vars.iter().any(|v| v == r)
+    };
+    if e.name == INTERP {
+        return directive::template_paths(e.value("data-text").unwrap_or("")).iter().all(|p| known(vars, p));
+    }
+    if e.has(BUILD_DISABLED) || e.has("data-self") || e.has("data-def") {
+        return false;
+    }
+    let mut var = None;
+    for a in &e.attrs {
+        let lname = a.name.to_ascii_lowercase();
+        let Some(d) = directive::parse(&lname) else { continue };
+        let Some(d) = d else { return false };
+        let v = a.value.as_deref().unwrap_or("");
+        match d {
+            Dir::On(_) | Dir::Model | Dir::Open | Dir::Close | Dir::With(_) => return false,
+            Dir::For => match directive::parse_for(v) {
+                Some((name, path)) if known(vars, path) => var = Some(name.to_string()),
+                _ => return false,
+            },
+            Dir::Text | Dir::Attr(_) | Dir::Var(_) | Dir::Class(_) | Dir::Show | Dir::If | Dir::ElseIf => {
+                let (_, p) = directive::split_neg(v);
+                if !directive::values(d, p).iter().all(|p| known(vars, p)) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !directive::is_block(e) {
+        return nodes_server_only(&e.children, tpls, vars);
+    }
+    let Some(body) = e.value("data-tid").and_then(|id| tpls.get(id)) else { return false };
+    let pushed = var.map(|v| vars.push(v)).is_some();
+    let ok = nodes_server_only(&body.children, tpls, vars);
+    if pushed {
+        vars.pop();
+    }
+    ok
+}
+
 /// §6: a JS-only control gets `BUILD_DISABLED`. Runs on the whole tree before `compile::hoist`, so
 /// a control inside a block body still sees its `<form>`.
 pub fn mark_disabled(nodes: &mut [Node]) {

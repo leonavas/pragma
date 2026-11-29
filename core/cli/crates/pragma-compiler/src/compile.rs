@@ -309,6 +309,8 @@ fn server_path(p: &str, vars: &[String]) -> bool {
 
 struct Ctx<'s> {
     scripted: &'s BTreeSet<String>,
+    /// A route with no JS: the html carries no directive, anchor or marker.
+    bare: bool,
     defs: BTreeMap<String, Element>,
     tpls: HashMap<String, Element>,
     depth: Cell<usize>,
@@ -361,10 +363,19 @@ impl<'s> Ops<'s> {
 /// becomes a `comp` op (the server renders it in its own instance scope when it can run it).
 /// `bodies`: what `hoist` moved out (block bodies by tid, self-call bodies by `data-c` id).
 pub fn ops(nodes: &[Node], scripted: &BTreeSet<String>, bodies: &[Element]) -> Value {
+    ops_with(nodes, scripted, bodies, false)
+}
+
+/// SSR ops of the whole body of a route that ships no JS (`kernel::server_only`).
+pub fn bare_ops(nodes: &[Node], bodies: &[Element]) -> Value {
+    ops_with(nodes, &BTreeSet::new(), bodies, true)
+}
+
+fn ops_with(nodes: &[Node], scripted: &BTreeSet<String>, bodies: &[Element], bare: bool) -> Value {
     let root = |t: &Element, attr: &str| Some((t.value(attr)?.to_string(), t.element_children().next()?.clone()));
     let defs = bodies.iter().filter_map(|t| root(t, "data-def")).collect();
     let tpls = bodies.iter().filter_map(|t| root(t, "data-tpl")).collect();
-    let ctx = Ctx { scripted, defs, tpls, depth: Cell::new(0), calls: Cell::new(0) };
+    let ctx = Ctx { scripted, bare, defs, tpls, depth: Cell::new(0), calls: Cell::new(0) };
     let mut o = Ops::new(&ctx);
     let mut vars = Vec::new();
     nodes_ops(nodes, &mut o, &mut vars, false);
@@ -404,9 +415,11 @@ fn nodes_ops(nodes: &[Node], o: &mut Ops, vars: &mut Vec<String>, compact: bool)
             }
             Node::Comment => {}
             Node::Element(e) if directive::is_block(e) => {
-                let mut s = String::new();
-                write_element(e, &mut s, false);
-                o.html(&s);
+                if !o.ctx.bare {
+                    let mut s = String::new();
+                    write_element(e, &mut s, false);
+                    o.html(&s);
+                }
                 let tid = e.value("data-tid").unwrap_or("").to_string();
                 let (slot, ctx) = (slot_of(e), o.ctx);
                 if let Some(v) = e.value("data-if") {
@@ -492,12 +505,13 @@ fn component_ops(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
 
 fn element_body(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
     if e.name == directive::INTERP {
-        o.html(INTERP_OPEN);
+        let marks = if o.ctx.bare { ("", "") } else { (INTERP_OPEN, INTERP_CLOSE) };
+        o.html(marks.0);
         let v = e.value("data-text").unwrap_or("");
         if directive::template_paths(v).iter().all(|p| server_path(p, vars)) {
             o.op(json!(["text", v]));
         }
-        o.html(INTERP_CLOSE);
+        o.html(marks.1);
         return;
     }
     o.html(&format!("<{}", e.name));
@@ -532,7 +546,7 @@ fn element_body(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
         let fixed = e.value("style").map(|v| v.replace('{', "\\{")).into_iter();
         attrs.push(("style".into(), fixed.chain(css_vars).collect::<Vec<_>>().join(";")));
     }
-    for a in e.attrs.iter().filter(|a| written(e, a)) {
+    for a in e.attrs.iter().filter(|a| written(e, a) && !(o.ctx.bare && moves_to_descriptor(&a.name))) {
         let lname = a.name.to_ascii_lowercase();
         if (lname == "class" && !classes.is_empty()) || attrs.iter().any(|(n, _)| n.eq_ignore_ascii_case(&lname)) || (lname == "hidden" && show.is_some()) {
             continue;

@@ -529,6 +529,8 @@ struct PageOut<'a> {
     exp: expand::Expanded,
     loader: bool,
     ssr: bool,
+    /// An `ssr` route the server renders whole (`kernel::server_only`): no JS, no `#pragma-data`.
+    server_only: bool,
     stores: BTreeSet<String>,
     page_classes: BTreeSet<String>,
     is_404: bool,
@@ -834,16 +836,20 @@ fn analyze<'p>(p: &'p Project, diags: &mut Vec<Diagnostic>) -> Analysis<'p> {
         };
         let mut bodies = compile::hoist(&mut exp.body);
         let scan = kernel::scan(&exp.body, &bodies);
-        let reactive = scan.directive || page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || loader || overlays;
+        let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
+        let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
+        let reactive = !server_only && (scan.directive || scripts || loader);
         // a control with @open/@close is enabled once overlay.js is in: the route loads it at start
         let overlays = overlays || scan.opens;
         let described = if reactive {
             Some(kernel::describe(&mut exp.body, &mut bodies))
         } else {
-            kernel::strip(&mut exp.body, &mut bodies);
+            if !server_only {
+                kernel::strip(&mut exp.body, &mut bodies);
+            }
             None
         };
-        outs.push(PageOut { page, exp, loader, ssr, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, described });
+        outs.push(PageOut { page, exp, loader, ssr, server_only, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, described });
     }
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
 }
@@ -1088,14 +1094,18 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, w: &mut Writer, r
     for ((o, rc), entry) in outs.iter().zip(&route_css).zip(&mut entries) {
         let rendered = prerender.as_ref().and_then(|r| {
             let scripted: BTreeSet<String> = o.exp.components.values().filter(|c| c.module.is_some()).map(|c| c.id.clone()).collect();
-            let ops = compile::ops(&o.exp.body, &scripted, &o.bodies);
+            let ops = if o.server_only { compile::bare_ops(&o.exp.body, &o.bodies) } else { compile::ops(&o.exp.body, &scripted, &o.bodies) };
             let page = o.page.module.as_deref().filter(|m| on_server(&m.to_path_buf()));
             let comps: Vec<(String, PathBuf)> = o.exp.components.values().filter_map(|c| c.module.clone().filter(|m| on_server(m)).map(|m| (c.id.clone(), m))).collect();
             r.body(&ops, page, &comps)
         });
         let body = rendered.unwrap_or_else(|| {
+            let mut nodes = o.exp.body.clone();
+            if o.server_only {
+                kernel::strip(&mut nodes, &mut []);
+            }
             let mut body = String::new();
-            compile::write_nodes(&o.exp.body, &mut body, prod);
+            compile::write_nodes(&nodes, &mut body, prod);
             body
         });
         let mut painted = pragma_css::prune::Markup::default();
@@ -1361,6 +1371,8 @@ struct ServerRoute {
     pattern: String,
     server: PathBuf,
     ssr: bool,
+    /// The template renders the whole `<body>` and the page carries no `#pragma-data`.
+    whole: bool,
     template: Value,
     shell: Value,
     scripts: SsrScripts,
@@ -1372,7 +1384,9 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
     for (o, doc) in a.outs.iter().zip(&client.docs) {
         if let Some(server) = &o.page.server {
             let mut ssr_scripts = SsrScripts::default();
-            let (template, shell) = if o.ssr {
+            let (template, shell) = if o.server_only {
+                (compile::bare_ops(&o.exp.body, &o.bodies), Value::String(doc.clone()))
+            } else if o.ssr {
                 let scripted: BTreeSet<String> = o.exp.components.values().filter(|c| c.module.is_some()).map(|c| c.id.clone()).collect();
                 let ops = compile::ops(compile::page_content(&o.exp.body), &scripted, &o.bodies);
                 // the server runs a script when everything it imports is app code or an npm package
@@ -1385,7 +1399,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             } else {
                 (Value::Null, Value::Null)
             };
-            server_routes.push(ServerRoute { pattern: o.page.pattern.clone(), server: server.clone(), ssr: o.ssr, template, shell, scripts: ssr_scripts });
+            server_routes.push(ServerRoute { pattern: o.page.pattern.clone(), server: server.clone(), ssr: o.ssr, whole: o.server_only, template, shell, scripts: ssr_scripts });
         }
     }
     let has_public_md = p.public_files.iter().any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")));
@@ -1477,8 +1491,11 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             worker.push_str("  layout,\n");
         }
         worker.push_str("  routes: [\n");
-        for (i, ServerRoute { pattern, ssr, template, shell, scripts, .. }) in server_routes.iter().enumerate() {
+        for (i, ServerRoute { pattern, ssr, whole, template, shell, scripts, .. }) in server_routes.iter().enumerate() {
             let mut extra = String::new();
+            if *whole {
+                extra.push_str(", whole: true");
+            }
             if let Some(m) = &scripts.page {
                 extra.push_str(&format!(", page: m{}", script_ids[m]));
             }
