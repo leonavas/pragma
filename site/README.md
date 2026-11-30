@@ -24,6 +24,8 @@ routes/
   _components/explainer/       <p-explainer>: the explainer video right after the hero. Ported from site-sheltie's ScrollHero:
                                the card under its copy plays a silent preview; a little scroll snaps it to fullscreen;
                                "Watch with sound" plays the full video in place. Reduced motion or a short screen: no snap.
+                               The scroll engine lives in utils/explainer-scroll.js and loads with import() on the
+                               first scroll or when the stage shows, so the route's first-load JS stays small.
   video/[file].server.js       serves the explainer videos from R2 (bucket `pragma-media`, key `explainer/<file>`, binding
                                FILES in the root wrangler.jsonc) with Range (206), so Safari plays them. Poster: public/explainer/ (640, 960, 1280 and 1920 px, srcset).
   _components/audience/        Human / Agent switch (real links) + the "agents: read /llms-full.txt" note
