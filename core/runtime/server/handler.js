@@ -97,8 +97,22 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
   }
 
   async function asset(request, env) {
-    const res = await env.ASSETS.fetch(request)
-    if ((res.ok || res.status === 304) && new URL(request.url).pathname.startsWith(ASSETS)) return immutable(res)
+    let res = await env.ASSETS.fetch(request)
+    if (new URL(request.url).pathname.startsWith(ASSETS)) {
+      // Right after a deploy the edge can answer 503 for a moment: try again here, unseen.
+      for (const ms of [150, 400]) {
+        if (res.status !== 503) break
+        await new Promise(r => setTimeout(r, ms))
+        res = await env.ASSETS.fetch(request)
+      }
+      if (res.ok || res.status === 304) return immutable(res)
+      // A hashed asset this version lacks: a bare answer the kernel can read (deploys.md), never the
+      // HTML 404 page, never cached, with the build that answered.
+      const headers = { 'cache-control': 'no-store' }
+      if (build) headers['x-pragma-build'] = build
+      if (res.status === 503) headers['retry-after'] = '1'
+      return new Response(null, { status: res.status === 503 ? 503 : 404, headers })
+    }
     if (res.status !== 404 || (request.method !== 'GET' && request.method !== 'HEAD')) return res
     // Workers assets serve /a.html and /a/index.html at /a (html_handling "drop-trailing-slash") and
     // answer a raw /shop/[id].html with a redirect, so the page file is fetched at its encoded clean URL.
@@ -115,6 +129,8 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
       const url = new URL(request.url)
       const path = url.pathname
       if (path === OTEL) return ingest(request, env, ctx)
+      // From the code that runs, not from the assets: the build of this version, never cached.
+      if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
 
       const api = apiTarget(path)
       let kind = api?.kind ?? null

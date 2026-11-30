@@ -567,6 +567,12 @@ struct PageOut<'a> {
 const PD: &str = "<script>self.__pd=fetch('/_data'+location.pathname+location.search,{headers:{accept:'application/json'}});self.__pd.catch(()=>{})</script>";
 const PL: &str = "<script>self.__pl=fetch('/_layout'+location.pathname+location.search,{headers:{accept:'application/json'}});self.__pl.catch(()=>{})</script>";
 const THEME: &str = "<script>try{document.documentElement.dataset.theme=localStorage.getItem('pragma:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch{}</script>";
+/// Boot recovery (deploys.md): right after a deploy the edge can serve this HTML while its chunks
+/// still 404 (or the reverse), and the entry module fails before the kernel runs. This classic
+/// script catches that failure, probes the entry, its preloads and the page's HTML with backoff, and
+/// reloads once they are ready (at most 3 times in 90 s per build); offline, it waits for `online`.
+const BOOT: &str = r#"<script>(()=>{const b=document.documentElement.dataset.build;let on;addEventListener('error',e=>{const s=e.target;if(on||self.__pragmaBooted||s.localName!=='script'||s.type!=='module')return;on=1;const k='pragma:boot',t=Date.now();let g;try{g=JSON.parse(sessionStorage.getItem(k))}catch{}if(!g||g.b!==b||t-g.t>9e4)g={b,t,n:0};if(g.n>2)return;const us=[s.src,...[...document.querySelectorAll('link[rel=modulepreload]')].map(l=>l.href)],ds=[1e3,2e3,4e3,8e3,15e3,15e3],h=u=>fetch(u,{method:'HEAD',cache:'no-store'}).then(r=>r.ok,()=>!1),go=()=>{g.n++;try{sessionStorage.setItem(k,JSON.stringify(g))}catch{return}location.reload()},p=i=>i<ds.length&&setTimeout(()=>Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()).then(x=>!x.includes('data-build="'+b+'"'),()=>!1),...us.map(h)]).then(([moved,...ok])=>moved||ok.every(Boolean)?go():p(i+1)),ds[i]);navigator.onLine?p(0):addEventListener('online',()=>p(0),{once:!0})},!0)})()</script>"#;
+
 const SPECULATION_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/_*"}},{"not":{"selector_matches":"[data-reload]"}}]},"eagerness":"moderate"}]}</script>"#;
 
 /// `aria-current="page"` on links `href="/path"` to the page itself (the router keeps it updated).
@@ -1401,6 +1407,10 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         }
         if !prod && reactive {
             doc.push_str("<script>self.__pragmaDev=true</script>\n");
+        }
+        if !build.is_empty() && entry_url.is_some() {
+            doc.push_str(BOOT);
+            doc.push('\n');
         }
         for u in &module_urls {
             doc.push_str(&format!("<link rel=\"modulepreload\" href=\"{u}\">\n"));

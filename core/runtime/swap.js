@@ -5,7 +5,7 @@ import { MAIN, KEY, sameKind } from './contract.js'
 // call the old build could not send. Loaded in idle (prod), so it is in memory before a deploy
 // removes its chunk; the new document loads its own copy to restore.
 
-const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded', REPLAY_MS = 30e3
+const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded', REPLAY_MS = 90e3
 const FIELDS = 'input:not([type=password]):not([type=file]):not([type=hidden]), textarea, select'
 
 // Own data keys: props (getters) and functions belong to the code, not to the state.

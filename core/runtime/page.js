@@ -67,25 +67,57 @@ const recover = (it, force) => {
   if (it?.log) rollback(it.log)
   return swaps().then(m => m.reload(api, it, force), () => (location.reload(), true))
 }
-// The build wraps every import() of app code in this (js.rs wrap_dynamic_imports): when its chunk
-// is gone because of a deploy, the tab reloads and replays the event, and the promise never settles,
-// so the app's own catch never shows a failure.
+const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
+const wait = ms => new Promise(r => setTimeout(r, ms))
+// After a deploy the edge serves old and new versions for a while (old build.json, new chunk 404s,
+// a 503): one reading proves nothing, so a failed chunk is probed with backoff before deciding.
+const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
+const chunkOf = e => e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
+async function newer(e) {
+  const url = chunkOf(e)
+  for (const ms of PROBES) {
+    await wait(ms)
+    const b = await latest()
+    if (b && b !== build) return b
+    const r = url && (await fetch(url, { method: 'HEAD', cache: 'no-store' }).catch(() => null))
+    const h = r?.headers.get('x-pragma-build')
+    if (h && h !== build) return h
+    if (r?.ok) return AGAIN
+  }
+  return null
+}
+// A chunk that failed to load (an app's import(), action.js): a newer deploy reloads the tab, replays
+// the event and leaves the promise pending; a chunk that is back is loaded again; offline, or no
+// deploy after the probes, the error reaches the app.
+async function rescue(e, it, again) {
+  if (!build || !navigator.onLine || !failed(e)) throw e
+  const b = await newer(e)
+  if (b === AGAIN) return again()
+  if (!b) throw e
+  stale(b)
+  if (await recover(it)) return new Promise(noop)
+  throw StaleError()
+}
+// The build wraps every import() of app code in this (js.rs wrap_dynamic_imports), so the app's own
+// catch never sees a failure the deploy caused.
 self.__pragmaImport = f => {
   const it = firing
-  return f().catch(e => (failed(e) ? latest().then(b => { if (!b || b === build) throw e; stale(b); recover(it); return new Promise(noop) }) : Promise.reject(e)))
+  return f().catch(e => rescue(e, it, f))
 }
-// A failed call() / stream(): true when a newer deploy caused it and the server ran nothing.
-async function skewed(e) {
-  if (e?.name === 'ActionError') return e.status === 409 && e.body?.code === 'stale'
-  if (!build || e?.name === 'AbortError') return false
+const loadActions = it => actions().catch(e => rescue(e, it, actions))
+const refusedBy = e => e?.name === 'ActionError' && e.status === 409 && e.body?.code === 'stale'
+// 409 stale: the server ran nothing. A newer build reloads and replays; the tab's own build means an
+// older server answered (the deploy is still spreading), so the call is asked again.
+async function refused(it, tries) {
   const b = await latest()
-  return Boolean(b && b !== build && (stale(b), true))
+  if (b && b !== build) {
+    stale(b)
+    if (await recover(it)) return new Promise(noop)
+    throw StaleError()
+  }
+  if (tries >= 3) throw StaleError()
+  await wait(1e3 << tries)
 }
-const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
-const settle = (e, it) => skewed(e).then(s => {
-  if (!s) throw e
-  return recover(it).then(leaving => { if (leaving) return new Promise(noop); throw StaleError() })
-})
 const calm = () => !busy && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
 // An app's own import() of a chunk the deploy removed: confirmed against build.json, it reloads.
 const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
@@ -226,31 +258,46 @@ const refresh = () => K.net?.refreshLayout()
 // `firing` is read when the call starts: the event whose handler started it, for the replay.
 const stream = (name, input, options) => streaming(firing, name, input, options)
 async function* streaming(it, name, input, options) {
-  let m, sent = false
   busy++
   try {
-    try { m = await actions() } catch (e) { await settle(e, it) }
-    try {
-      for await (const v of m.stream(cur.url, name, input, options, navigate)) {
-        sent = true
-        yield v
+    for (let tries = 0; ; tries++) {
+      const m = await loadActions(it)
+      let sent = false
+      try {
+        for await (const v of m.stream(cur.url, name, input, options, navigate)) {
+          sent = true
+          yield v
+        }
+        return
+      } catch (e) {
+        if (sent || !refusedBy(e)) throw e
+        await refused(it, tries)
       }
-    } catch (e) {
-      if (sent) throw e
-      await settle(e, it)
     }
   } finally {
     busy--
     refresh()
   }
 }
-function call(name, input) {
+// A network error after the request left is not replayed: the server may have run the action.
+async function call(name, input) {
   const it = firing
   busy++
-  return actions()
-    .then(m => m.call(cur.url, name, input, navigate))
-    .then(r => (refresh(), r), e => settle(e, it))
-    .finally(() => busy--)
+  try {
+    for (let tries = 0; ; tries++) {
+      const m = await loadActions(it)
+      try {
+        const r = await m.call(cur.url, name, input, navigate)
+        refresh()
+        return r
+      } catch (e) {
+        if (!refusedBy(e)) throw e
+        await refused(it, tries)
+      }
+    }
+  } finally {
+    busy--
+  }
 }
 
 const services = {
@@ -383,7 +430,7 @@ export function start(R, applyBlockCss) {
   install(R.use)
   if (booted) return
   booted = 1
-  if (build) watchHidden(), watchImports()
+  if (build) self.__pragmaBooted = 1, watchHidden(), watchImports()
   if (!snap) return boot(R)
   swaps().then(m => {
     const after = m.restore(api, snap)
