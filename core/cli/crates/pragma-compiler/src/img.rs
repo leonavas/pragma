@@ -117,11 +117,15 @@ pub(crate) fn check(files: &[PathBuf], nodes: &[Node]) -> Vec<Diagnostic> {
         if e.is("img") && e.has("data-attr-src") && !(has(e, "width") && has(e, "height")) {
             warn(&mut out, e, "perf/img-dimensions", "<img :src> without width and height: the page shifts when the image loads; write width and height with the image size (or its aspect ratio, CSS sets the rendered size)");
         }
+        if e.is("video") && has(e, "autoplay") && !(has(e, "muted") && has(e, "playsinline")) {
+            warn(&mut out, e, "html/video-autoplay", "<video autoplay> without muted and playsinline: mobile browsers do not autoplay it (iOS opens it fullscreen); add muted and playsinline, or remove autoplay and start it from a button");
+        }
     });
     if let Some(img) = find_main(nodes).and_then(|m| first_static_img(&m.children))
         && img.value("loading").is_some_and(|v| v.trim().eq_ignore_ascii_case("lazy"))
+        && !img.value("fetchpriority").is_some_and(|v| v.trim().eq_ignore_ascii_case("low"))
     {
-        warn(&mut out, img, "perf/lcp-lazy", "the first <img> of the page has loading=\"lazy\": it is often the largest paint (LCP) and lazy delays it; remove loading=\"lazy\" here and keep it on images below the fold");
+        warn(&mut out, img, "perf/lcp-lazy", "the first <img> of the page has loading=\"lazy\": it is often the largest paint (LCP) and lazy delays it; remove loading=\"lazy\" here and keep it on images below the fold, or add fetchpriority=\"low\" when this image is far below the fold and is not the LCP");
     }
     out
 }

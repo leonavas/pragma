@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import nodeModule from 'node:module'
-import { readFileSync } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
@@ -37,6 +37,29 @@ const MIME = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mp3': 'audio/mpeg',
+}
+
+const RANGE_CHUNK = 4 * 1024 * 1024
+
+const isMedia = (contentType) => contentType.startsWith('video/') || contentType.startsWith('audio/')
+
+function parseRange(value, size) {
+  const spec = /^bytes=(\d*)-(\d*)$/.exec(String(value).trim())
+  if (!spec || (!spec[1] && !spec[2])) return null
+  let start
+  let end
+  if (!spec[1]) {
+    const suffix = Number(spec[2])
+    if (suffix === 0) return { unsatisfiable: true }
+    start = Math.max(0, size - suffix)
+    end = size - 1
+  } else {
+    start = Number(spec[1])
+    end = spec[2] ? Number(spec[2]) : Infinity
+    if (end < start) return null
+  }
+  if (size === 0 || start >= size) return { unsatisfiable: true }
+  return { start, end: Math.min(end, size - 1, start + RANGE_CHUNK - 1) }
 }
 
 const toPath = (root) => (root instanceof URL || String(root).startsWith('file:') ? fileURLToPath(root) : String(root))
@@ -125,6 +148,27 @@ function createStatic(root) {
           }
         }
       }
+      if (status === 200 && isMedia(contentType) && request.headers.has('range')) {
+        const size = (await stat(file)).size
+        const range = parseRange(request.headers.get('range'), size)
+        if (range?.unsatisfiable) {
+          return new Response(null, { status: 416, headers: { 'content-type': contentType, 'content-range': `bytes */${size}` } })
+        }
+        if (range) {
+          const body = request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(file, { start: range.start, end: range.end }))
+          return new Response(body, {
+            status: 206,
+            headers: {
+              'content-type': contentType,
+              'cache-control': rel.startsWith(ASSETS) ? IMMUTABLE : 'no-cache',
+              'x-content-type-options': 'nosniff',
+              'accept-ranges': 'bytes',
+              'content-range': `bytes ${range.start}-${range.end}/${size}`,
+              'content-length': String(range.end - range.start + 1),
+            },
+          })
+        }
+      }
       if (!info) info = await stat(file)
       const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}${encoding ? `-${encoding}` : ''}"`
       const headers = {
@@ -133,6 +177,7 @@ function createStatic(root) {
         'x-content-type-options': 'nosniff',
       }
       if (hasCompressed) headers.vary = 'accept-encoding'
+      if (isMedia(contentType)) headers['accept-ranges'] = 'bytes'
       if (encoding) headers['content-encoding'] = encoding
       if (status === 200) {
         headers.etag = etag

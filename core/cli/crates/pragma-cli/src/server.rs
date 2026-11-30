@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use pragma_compiler::layout::{MANIFEST, SERVER_ROUTES};
@@ -275,6 +275,13 @@ async fn file_response(site: &Site, rel: &str, status: StatusCode, headers: &Hea
         Mode::Serve => "no-cache",
     };
     let mime = mime(rel);
+    if status == StatusCode::OK
+        && is_media(mime)
+        && let Some(range) = headers.get(header::RANGE).and_then(|v| v.to_str().ok())
+        && let Some(res) = media_range(&site.root.join(rel), mime, cache_control, range).await
+    {
+        return res;
+    }
     if let Some(cached) = site.cache.get(rel) {
         if status == StatusCode::OK && etag_matches(headers, &cached.etag) {
             return not_modified(cache_control, &cached.etag);
@@ -344,7 +351,78 @@ async fn file_response(site: &Site, rel: &str, status: StatusCode, headers: &Hea
     if let Some(tag) = etag {
         res.headers_mut().insert(header::ETAG, HeaderValue::from_str(&tag).unwrap());
     }
+    if is_media(mime) {
+        res.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    }
     res
+}
+
+/// Largest slice one Range response reads; an open range (`bytes=N-`) gets this much and the
+/// browser asks for the next part, so a large video is never read whole into memory.
+const RANGE_CHUNK: u64 = 4 * 1024 * 1024;
+
+fn is_media(mime: &str) -> bool {
+    mime.starts_with("video/") || mime.starts_with("audio/")
+}
+
+enum ByteRange {
+    Ignore,
+    Unsatisfiable,
+    Slice(u64, u64),
+}
+
+fn parse_range(value: &str, size: u64) -> ByteRange {
+    let Some(spec) = value.trim().strip_prefix("bytes=") else { return ByteRange::Ignore };
+    if spec.contains(',') {
+        return ByteRange::Ignore;
+    }
+    let Some((first, last)) = spec.split_once('-') else { return ByteRange::Ignore };
+    let (first, last) = (first.trim(), last.trim());
+    let bounds = if first.is_empty() {
+        match last.parse::<u64>() {
+            Ok(0) => return ByteRange::Unsatisfiable,
+            Ok(suffix) => (size.saturating_sub(suffix), size.saturating_sub(1)),
+            Err(_) => return ByteRange::Ignore,
+        }
+    } else {
+        let Ok(start) = first.parse::<u64>() else { return ByteRange::Ignore };
+        let end = if last.is_empty() {
+            u64::MAX
+        } else {
+            match last.parse::<u64>() {
+                Ok(end) if end >= start => end,
+                _ => return ByteRange::Ignore,
+            }
+        };
+        (start, end)
+    };
+    let (start, end) = bounds;
+    if size == 0 || start >= size {
+        return ByteRange::Unsatisfiable;
+    }
+    ByteRange::Slice(start, end.min(size - 1).min(start + RANGE_CHUNK - 1))
+}
+
+async fn media_range(full: &Path, mime: &str, cache_control: &str, range: &str) -> Option<Response<Body>> {
+    let size = tokio::fs::metadata(full).await.ok()?.len();
+    let (start, end) = match parse_range(range, size) {
+        ByteRange::Ignore => return None,
+        ByteRange::Unsatisfiable => {
+            let mut res = response(StatusCode::RANGE_NOT_SATISFIABLE, mime, cache_control, Bytes::new());
+            res.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{size}")).unwrap());
+            return Some(res);
+        }
+        ByteRange::Slice(start, end) => (start, end),
+    };
+    let mut file = tokio::fs::File::open(full).await.ok()?;
+    file.seek(std::io::SeekFrom::Start(start)).await.ok()?;
+    let mut slice = vec![0; (end - start + 1) as usize];
+    file.read_exact(&mut slice).await.ok()?;
+    let mut res = response(StatusCode::PARTIAL_CONTENT, mime, cache_control, Bytes::from(slice));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")).unwrap());
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    Some(res)
 }
 
 fn response(status: StatusCode, mime: &str, cache_control: &str, body: Bytes) -> Response<Body> {

@@ -696,6 +696,18 @@ entries hold only the what and the why.
   why; an agent needs the line to change to make a route lighter or static.
 - **[firm]** No mangle-props or terser. *Why:* size comes from shipping fewer modules, not from
   unreadable output.
+- **[firm]** (2026-11-30) Video and audio: no media pipeline. `pragma dev`, `pragma serve` and the
+  Node server answer `Range` for `video/*` and `audio/*` with `206` (at most 4 MiB per response,
+  read from that offset, never the whole file); Workers static assets answer `Range` with `200`,
+  so video on Workers goes through an R2 endpoint (`data.md`). `perf/lcp-lazy` accepts
+  `fetchpriority="low"` as the author's statement that the first image is not the LCP (a video
+  poster under a text hero). New warning `html/video-autoplay`: `autoplay` without `muted` and
+  `playsinline`. No `lazy` attribute on components: the build cannot know the fold, and
+  `import()` in `mount` (IntersectionObserver or first scroll) already keeps heavy code out of the
+  route entry (`performance.md`). Rejected: an image encoder or `srcset` generation in the CLI,
+  upload to R2 at deploy, a required `poster` or `width`/`height` on `<video>`. *Why:* the landing
+  video cost one Lighthouse point (route entry 2.9 → 7.4 kB, a lazy poster blocked by the rule);
+  a council of five agents agreed on these fixes and against the rest.
 
 ## npm dependencies
 

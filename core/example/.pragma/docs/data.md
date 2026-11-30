@@ -136,17 +136,29 @@ A `.server.js` without a sibling `.html` is an endpoint. `routes/files/[name].se
 import { error } from 'pragma/server'
 
 export async function GET({ params, files, request }) {
-  const file = await files.get(params.name, { range: request.headers })
+  if (!files) error(503, 'File storage unavailable')
+  const ranged = request.headers.has('range')
+  const file = await files.get(params.name, ranged ? { range: request.headers } : undefined)
   if (!file) error(404, 'File not found')
-  const headers = new Headers({ 'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream' })
-  if (request.headers.has('range') && file.range) {
-    const end = file.range.offset + file.range.length - 1
-    headers.set('content-range', `bytes ${file.range.offset}-${end}/${file.size}`)
+  const headers = new Headers({
+    'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream',
+    'accept-ranges': 'bytes',
+    'etag': file.httpEtag
+  })
+  if (ranged && file.range) {
+    const suffix = typeof file.range.suffix === 'number'
+    const offset = suffix ? file.size - file.range.suffix : (file.range.offset ?? 0)
+    const length = suffix ? file.range.suffix : (file.range.length ?? file.size - offset)
+    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${file.size}`)
+    headers.set('content-length', String(length))
     return new Response(file.body, { status: 206, headers })
   }
+  headers.set('content-length', String(file.size))
   return new Response(file.body, { headers })
 }
 ```
+
+- A video or audio file needs this endpoint on Workers: Safari plays media only with `206` answers, and Workers static assets ignore `Range`. Each range form matters: `bytes=0-`, `bytes=100-199` and the suffix `bytes=-500`.
 
 - Export only uppercase method handlers. `HEAD` uses `GET` without a body. Other methods get 405 with `Allow`.
 - Every handler returns a `Response`: binary bodies, `206` ranges, `ReadableStream` streams, redirects.
