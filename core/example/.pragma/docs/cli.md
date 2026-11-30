@@ -137,6 +137,8 @@ Wrangler prints the URL. Then check:
 - `curl -H 'Accept: text/markdown' <url>` returns markdown when `public/index.md` exists.
 - `npx wrangler@4 tail <name>` shows the live logs (`logs.md`).
 
+Tabs opened before a deploy move to the new build by themselves (`deploys.md`). Keep actions and loaders backward compatible: a removed or renamed one answers `409 stale` to old tabs, which reload and replay.
+
 ### Secrets, variables, bindings, domain
 
 `pragma build` rewrites `dist/`. Do not edit `dist/server/wrangler.jsonc`. For more configuration, create `wrangler.jsonc` in the app root. Use the same `name` as `pragma.json` and point to `dist/`. Keep only the keys the app uses:

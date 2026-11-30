@@ -185,8 +185,11 @@ export const actions = {
 | Value | Resolves to it | Yields it once | `data` |
 | Error (4xx/5xx) | Throws `ActionError` | Throws `ActionError` | `page.error` (`status` + body fields) |
 | Redirect | Navigates (new history entry), resolves to `undefined` | Navigates, yields nothing | Navigates, replaces the history entry |
+| A deploy removed the action, or its chunk (`deploys.md`) | Reloads into the new build and replays the event: the promise never settles | Same | Reloads into the new build |
 
 `ActionError` is an `Error` with `status` (HTTP status) and `body` (the error body the server sent, or its text). `message` is `body.message` when present.
+
+When that reload is refused (one per new build), `call` and `stream` throw `StaleError` (`code: 'stale'`) and the update notice shows. Treat it as "the app was updated", not as "no connection" (`deploys.md`).
 
 ```js
 async function book(day) {
