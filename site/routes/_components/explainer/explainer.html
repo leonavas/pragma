@@ -1,5 +1,4 @@
 <script>
-  const posterUrl = '/explainer/pragma-explainer.jpg'
   const fullSources = { webm: '/video/pragma-explainer.webm?v=1', mp4: '/video/pragma-explainer.mp4?v=1' }
   const previewSources = { webm: '/video/pragma-explainer-preview.webm?v=1', mp4: '/video/pragma-explainer-preview.mp4?v=1' }
   const durationSeconds = 178
@@ -40,9 +39,7 @@
   const formatTime = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
   const lengthLabel = () => formatTime(durationSeconds)
   const peekLabel = () => resumeAt ? 'Continue the video' : 'Watch the video'
-  const peekAria = () => resumeAt ? `Continue the video with sound, from ${formatTime(resumeAt)}` : `Watch the ${formatTime(durationSeconds)} video with sound`
   const watchLabel = () => resumeAt ? 'Continue with sound' : 'Watch with sound'
-  const watchAria = () => resumeAt ? `Continue with sound, from ${formatTime(resumeAt)}` : `Watch with sound, ${formatTime(durationSeconds)}`
   const peekInert = () => !peek.on
   const overlayInert = () => !overlay.on
   const playBarInert = () => !playBar.on
@@ -497,7 +494,7 @@
     <div class="layer" .ready="$ready">
       <div class="frame" :--clip-top="$clip.top" :--clip-right="$clip.right" :--clip-bottom="$clip.bottom" :--clip-left="$clip.left" :--radius="$box.radius">
         <div class="media" :--media-width="$mediaWidth" :--media-height="$mediaHeight" :--box-x="$box.x" :--box-y="$box.y" :--box-scale="$box.scale">
-          <img src="/explainer/pragma-explainer.jpg" alt="" width="1920" height="1080" decoding="async" .poster-hidden="$posterHidden">
+          <img src="/explainer/pragma-explainer-960.jpg" srcset="/explainer/pragma-explainer-640.jpg 640w, /explainer/pragma-explainer-960.jpg 960w, /explainer/pragma-explainer-1280.jpg 1280w, /explainer/pragma-explainer-1920.jpg 1920w" sizes="(min-width: 72rem) 72rem, 100vw" alt="" width="1920" height="1080" decoding="async" .poster-hidden="$posterHidden">
           <video :src="$previewSrc" :preload="$previewPreload" muted loop playsinline aria-hidden="true" tabindex="-1"></video>
           <video class="full" :src="$fullSrc" controls playsinline preload="none" :tabindex="$fullTabIndex" aria-label="pragma in three minutes" @ended="videoEnded"></video>
           <div class="scrim" :--scrim="$scrimOpacity"></div>
@@ -505,17 +502,17 @@
       </div>
       <div class="ring" :--box-x="$box.x" :--box-y="$box.y" :--box-width="$box.w" :--box-height="$box.h" :--radius="$box.radius" :--ring="$ringOpacity" aria-hidden="true"></div>
 
-      <button type="button" class="peek" .on="$peek.on" :inert="$peekInert" :--x="$peek.x" :--y="$peek.y" :--opacity="$peek.opacity" :aria-label="$peekAria" @click="watch">
+      <button type="button" class="peek" .on="$peek.on" :inert="$peekInert" :--x="$peek.x" :--y="$peek.y" :--opacity="$peek.opacity" @click="watch">
         <span class="peek-icon"><svg class="size-3" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"></path></svg></span>
         <span>{$peekLabel}</span>
-        <span class="peek-length" aria-hidden="true">{$lengthLabel}</span>
+        <span class="peek-length">{$lengthLabel}</span>
       </button>
 
       <div class="overlay" .on="$overlay.on" :inert="$overlayInert" :--x="$overlay.x" :--y="$overlay.y" :--opacity="$overlay.opacity" @focusin="overlayFocused">
-        <button type="button" class="watch" :aria-label="$watchAria" @click="watch">
+        <button type="button" class="watch" @click="watch">
           <svg class="size-4" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"></path></svg>
           <span>{$watchLabel}</span>
-          <span class="watch-length" aria-hidden="true">{$lengthLabel}</span>
+          <span class="watch-length">{$lengthLabel}</span>
         </button>
       </div>
 

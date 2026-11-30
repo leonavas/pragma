@@ -18,7 +18,7 @@ export async function GET({ params, files, request }) {
     'content-type': contentType,
     'accept-ranges': 'bytes',
     'etag': video.httpEtag,
-    'cache-control': 'public, max-age=86400'
+    'cache-control': 'public, max-age=31536000, immutable'
   })
   if (ranged && video.range) {
     const span = video.range

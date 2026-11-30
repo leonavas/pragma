@@ -20,7 +20,7 @@ cd .. && python3 prod/mix_audio.py film/out.mp4 out/pragma-explainer-draft.mp4
 
 ## Web files (landing)
 
-`out/web/`: `pragma-explainer.webm` (AV1 + Opus, `-c:v libsvtav1 -preset 4 -crf 40 -g 240 -svtav1-params tune=0 -c:a libopus -b:a 128k`), `pragma-explainer.mp4` (H.264 + AAC, `-preset slow -crf 26 -b:a 128k -movflags +faststart`), the silent preview loop `pragma-explainer-preview.webm|mp4` (81 s to 107 s, `-an`, crf 44 / 29) and the poster `pragma-explainer.jpg` (frame at 81 s; copied to `site/public/explainer/`). Upload the four videos to R2 `pragma-media` under `explainer/`; bump `?v=` in `site/routes/_components/explainer/explainer.html` when they change.
+`out/web/`: `pragma-explainer.webm` (AV1 + Opus, `-c:v libsvtav1 -preset 4 -crf 40 -g 240 -svtav1-params tune=0 -c:a libopus -b:a 128k`), `pragma-explainer.mp4` (H.264 + AAC, `-preset slow -crf 26 -b:a 128k -movflags +faststart`), the silent preview loop `pragma-explainer-preview.webm|mp4` (81 s to 107 s, `-an`, crf 44 / 29) and the poster (frame at 81 s) at 640, 960, 1280 and 1920 px in `site/public/explainer/pragma-explainer-<w>.jpg`. Upload the four videos to R2 `pragma-media` under `explainer/`; bump `?v=` in `site/routes/_components/explainer/explainer.html` when they change.
 
 ## Rules
 
