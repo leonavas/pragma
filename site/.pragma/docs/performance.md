@@ -96,6 +96,32 @@ export function exportXlsx(rows, name) {
 - The first-load JS that `pragma build` prints does not count lazy chunks.
 - Show a pending state if the first load can be slow (`let exporting = true` before the `await`).
 
+A heavy component below the fold (a scroll effect, a player, a chart) loads its code the same way, when it comes near: `mount` imports the module on the first scroll or when an `IntersectionObserver` sees the component. Its prebuilt markup and state stay in the route; only the heavy code waits.
+
+```js
+let ready = false
+
+function mount(el) {
+  const loading = { started: false, closed: false, stop: null }
+  const start = async () => {
+    if (loading.started) return
+    loading.started = true
+    observer.disconnect()
+    const { startPlayer } = await import('../../utils/player.js')
+    if (!loading.closed) loading.stop = startPlayer(el, () => { ready = true })
+  }
+  const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) start() }, { rootMargin: '50% 0px' })
+  observer.observe(el)
+  return () => {
+    loading.closed = true
+    observer.disconnect()
+    loading.stop?.()
+  }
+}
+```
+
+Read the route entry size in `pragma build` after you add a component: a jump of a few kB on a page that was small is a component to load this way.
+
 ## Long lists
 
 A render that runs past 12 ms leaves the rest of each outer `<for>` (not one inside another `<for>` item) for a later task, so the browser can paint and answer input in between. Each task creates at least one more item, from where the last one stopped, until the list is complete. `mount` calls share the same 12 ms: the ones left run in the next task, in order. The later tasks run at background priority (`scheduler.postTask`, else `setTimeout`). You add nothing to the markup.
@@ -120,7 +146,27 @@ Put images in `public/` and write the path from the site root (`<img src="/img/h
 - A static `<img>` without `width` and `height` gets both from the file header, also in `pragma dev`. With only one of them, the build adds the other in proportion. A value you write is never changed. An SVG gets a size only from numeric `width`/`height` or a `viewBox`.
 - `data:`, `http(s)://`, `//host` URLs and paths with no file in `public/` stay as written, with no size.
 - `pragma check` warns `perf/img-dimensions` on `<img :src>` without `width` and `height`: write the size (or its aspect ratio) of the images that URL shows.
-- `pragma check` warns `perf/lcp-lazy` when the first `<img>` with a static `src` in `<main data-page>` (outside `<if>`/`<for>`) has `loading="lazy"`: it is often the largest paint. Remove `loading="lazy"` from it.
+- `pragma check` warns `perf/lcp-lazy` when the first `<img>` with a static `src` in `<main data-page>` (outside `<if>`/`<for>`) has `loading="lazy"`: it is often the largest paint. Remove `loading="lazy"` from it. When that image is far below the fold and is not the LCP (a video poster under a text hero), write `fetchpriority="low"` next to `loading="lazy"`: the warning stops.
+
+## Video and audio
+
+Put the files in `public/` and write root paths, as for images.
+
+```html
+<video controls playsinline preload="none" width="1920" height="1080" poster="/video/intro-poster.jpg">
+  <source src="/video/intro.webm" type='video/webm; codecs="av01.0.08M.08, opus"'>
+  <source src="/video/intro.mp4" type="video/mp4">
+</video>
+```
+
+- Write `preload="none"` (or `metadata`): the browser downloads nothing until play. Never `preload="auto"` below the fold.
+- List one `<source>` per format with its `type` and codecs, AV1 WebM first and H.264 MP4 last. The browser picks the first it plays; do not pick it in JS with `canPlayType`.
+- `autoplay` plays only with `muted` and `playsinline` (iOS also needs `playsinline` to stay in the page). `pragma check` warns `html/video-autoplay` otherwise. A silent loop of a few seconds is a good preview; start the full video with sound from a button.
+- Set `width` and `height` (or an `aspect-ratio` on the wrapper) so the page does not shift.
+- A poster under the fold that must be responsive is an `<img srcset sizes loading="lazy" fetchpriority="low">` behind the video, not the `poster` attribute (it takes one URL).
+- `pragma dev`, `pragma serve` and the Node server answer `Range` requests for video and audio with `206` and at most 4 MiB per response, so Safari plays and seeks. Cloudflare Workers static assets answer `Range` with the whole file (`200`), and each asset is at most 25 MiB: on Workers, serve video from R2 through an endpoint (`data.md`, "Endpoints").
+- Encode once, by hand: `ffmpeg -i in.mp4 -c:v libsvtav1 -preset 4 -crf 40 -c:a libopus -b:a 128k out.webm` and `ffmpeg -i in.mp4 -c:v libx264 -preset slow -crf 26 -c:a aac -b:a 128k -movflags +faststart out.mp4`. A silent preview: `-ss <start> -t <seconds> -an` with a higher `crf`.
+- Respect `prefers-reduced-motion` and `navigator.connection.saveData`: no autoplay preview then.
 
 ## Rules
 

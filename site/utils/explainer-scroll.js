@@ -1,7 +1,6 @@
 const fullSources = { webm: '/video/pragma-explainer.webm?v=1', mp4: '/video/pragma-explainer.mp4?v=1' }
 const previewSources = { webm: '/video/pragma-explainer-preview.webm?v=1', mp4: '/video/pragma-explainer-preview.mp4?v=1' }
 const durationSeconds = 178
-const posterSizes = [640, 768, 960, 1280, 1920]
 const videoRatio = 16 / 9
 const openScreens = 1.2
 const holdScreens = 0.7
@@ -315,14 +314,6 @@ export function startExplainer(el, initial, publish) {
     preview.play().then(() => { state.posterHidden = true }).catch(() => {})
   }
 
-  const posterObserver = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return
-    state.posterSrcset = posterSizes.map(width => `/explainer/pragma-explainer-${width}.jpg ${width}w`).join(', ')
-    state.posterSrc = '/explainer/pragma-explainer-960.jpg'
-    posterObserver.disconnect()
-  }, { rootMargin: '100% 0px' })
-  posterObserver.observe(stage)
-
   const stageObserver = new IntersectionObserver(([entry]) => {
     view.stageSeen = entry.isIntersecting
     if (view.stageSeen) startPreview()
@@ -426,7 +417,6 @@ export function startExplainer(el, initial, publish) {
     clearTimeout(snapping.passTimer)
     clearTimeout(snapping.barTimer)
     stageObserver.disconnect()
-    posterObserver.disconnect()
     resizeObserver.disconnect()
     removeEventListener('scroll', onScroll)
     removeEventListener('scrollend', onScrollEnd)

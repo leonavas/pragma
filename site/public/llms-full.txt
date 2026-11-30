@@ -133,6 +133,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 | File locations, `pragma.json`, `.pragma/version` | `structure.md` |
 | Pages, links, params, query, root and nested layouts | `routes.md` |
 | Page title, description, canonical, Open Graph, JSON-LD | `routes.md` (SEO) |
+| Installable app (manifest, icons, theme-color) | `routes.md` (PWA) |
 | Components, props, slots | `components.md` |
 | `<script>`: state, actions, derived values, `mount`, stores | `state.md` |
 | `load`, server actions, skeleton, SSR, `call`/`stream` errors and redirects | `data.md` |
@@ -181,7 +182,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
     state/<name>.js        stores (access through `shared`, never import)
     theme.css              tokens and global custom classes
   utils/                   pure functions
-  public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS names with url(/…) also get a hashed /assets/ copy
+  public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS url(/…) or a static <img>/<source>/<video> names also get a hashed /assets/ copy
   .pragma/                 framework (runtime, docs, base.css, version); do not edit
 ```
 
@@ -893,6 +894,33 @@ export async function load({ params, request }) {
 - Do not put `canonical` or `og:url` in the layout.
 - Do not place `<meta>` or `<link>` outside the page top level or root layout `<head>` (`html/head`).
 - The router updates `<title>`, `<meta>`, and `<link>` on every navigation.
+- `pragma check` reports `<a href="/x">` and `<form action="/x">` that match no route, endpoint, or `public/` file (`html/broken-link`, with the closest route). `?query` and `#hash` are ignored; `:href` is not checked. With `routes/_middleware.server.js` it is a warning, and a path the middleware names as a string literal (`'/logout'`, or a prefix ending in `/` such as `'/auth/'`) counts as resolved.
+
+## Installable app (PWA)
+
+To make the app installable, add three things to the `routes/_layout.html` `<head>`:
+
+```html
+<link rel="manifest" href="/app.webmanifest">
+<meta name="theme-color" content="#0f172a">
+```
+
+`public/app.webmanifest`:
+```json
+{
+  "name": "Shop",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "/icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
+```
+
+- With a manifest link, `pragma check` validates it (`pwa/manifest`, `pwa/icon`, `pwa/theme-color`): valid JSON, `name` or `short_name`, `start_url`, `display`, icons with `sizes` `192x192` and `512x512` that exist in `public/` and have those pixel sizes (SVG accepts any size), and `<meta name="theme-color">` equal to `theme_color`. Without the link, nothing is checked.
+- pragma does not generate a service worker, on purpose: pages are prebuilt and cached by the CDN, and a service worker that caches pages serves old HTML after a deploy. Browsers install the app without one.
 
 ## Active link
 
@@ -976,6 +1004,19 @@ export const actions = {
 
 `data` is reactive: assigning `data.product.likes` updates the page.
 
+`call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it; otherwise `pragma check` reports `js/unknown-action` at the call.
+
+## Action requests: same origin, JSON only
+
+`POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
+
+- `Sec-Fetch-Site: cross-site` or `same-site` → 403. `same-origin` and `none` pass.
+- Without `Sec-Fetch-Site`, an `Origin` whose host is not the request host → 403.
+- Without both headers (curl, scripts, agents) the request passes. Authenticate those in middleware or in the action.
+- `Content-Type` other than `application/json` → 415. `call` and `stream` send it; a raw client must send it too: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- Both checks run before middleware. Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
+- Behind a proxy, keep the original `Host` header (for example nginx `proxy_set_header Host $host;`). Browsers without `Sec-Fetch-Site` fall back to the `Origin` check, which compares with that host.
+
 ## Server context
 
 `load`, actions, endpoints, and middleware receive one context object:
@@ -1019,7 +1060,7 @@ export async function load({ locals, params }) {
 
 ## Middleware
 
-`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`.
+`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`. It does not run for an action request refused with 403 or 415.
 
 ```js
 import { redirect } from 'pragma/server'
@@ -1046,17 +1087,29 @@ A `.server.js` without a sibling `.html` is an endpoint. `routes/files/[name].se
 import { error } from 'pragma/server'
 
 export async function GET({ params, files, request }) {
-  const file = await files.get(params.name, { range: request.headers })
+  if (!files) error(503, 'File storage unavailable')
+  const ranged = request.headers.has('range')
+  const file = await files.get(params.name, ranged ? { range: request.headers } : undefined)
   if (!file) error(404, 'File not found')
-  const headers = new Headers({ 'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream' })
-  if (request.headers.has('range') && file.range) {
-    const end = file.range.offset + file.range.length - 1
-    headers.set('content-range', `bytes ${file.range.offset}-${end}/${file.size}`)
+  const headers = new Headers({
+    'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream',
+    'accept-ranges': 'bytes',
+    'etag': file.httpEtag
+  })
+  if (ranged && file.range) {
+    const suffix = typeof file.range.suffix === 'number'
+    const offset = suffix ? file.size - file.range.suffix : (file.range.offset ?? 0)
+    const length = suffix ? file.range.suffix : (file.range.length ?? file.size - offset)
+    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${file.size}`)
+    headers.set('content-length', String(length))
     return new Response(file.body, { status: 206, headers })
   }
+  headers.set('content-length', String(file.size))
   return new Response(file.body, { headers })
 }
 ```
+
+- A video or audio file needs this endpoint on Workers: Safari plays media only with `206` answers, and Workers static assets ignore `Range`. Each range form matters: `bytes=0-`, `bytes=100-199` and the suffix `bytes=-500`.
 
 - Export only uppercase method handlers. `HEAD` uses `GET` without a body. Other methods get 405 with `Allow`.
 - Every handler returns a `Response`: binary bodies, `206` ranges, `ReadableStream` streams, redirects.
@@ -1189,6 +1242,8 @@ With `ssr = true`, page and component scripts run once per request on the server
 | `mount(el)`, events | Browser only |
 
 When a script is deferred to the browser, its `$x` bindings fill at boot while the rest of the page renders on the server.
+
+An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (no script, `@event`, `:model`, store or overlay, layout included) ships no JS (`performance.md`). The server renders all of it, `page.error` included. A path that is not in `data` is a server error on that route, so return every key the page reads (`{ article: null }`).
 
 ## Rules
 
@@ -1855,7 +1910,7 @@ Source: https://pragma.leonavas.com/docs/performance.md
 
 # Performance
 
-Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()`, such as fonts), and unused CSS stripped.
+Pragma optimizes builds by default: prebuilt HTML with the scripts' initial state rendered (`data.md`, "Prebuilt HTML"), `load` fetch started in `<head>`, per-route CSS with only the theme rules the page can match (inlined in production when <= 14 kB gzip, so small pages have no render-blocking stylesheet), font preload for the faces the prebuilt HTML shows, JS composed per route (below), link prefetch and Speculation Rules, 103 Early Hints, precompressed `.br`/`.gz` assets, hashed immutable assets (JS, CSS, and the `public/` files that CSS names with `url()` or a static `<img>`, `<source>` or `<video>` names, such as fonts and images), `width`/`height` on static images, and unused CSS stripped.
 
 `pragma build` prints, per route, the first-load JS (the route entry and every module it preloads) as raw, gzip and brotli bytes, and the CSS gzip size. A static route prints `0` JS. When CSS for first paint exceeds 14 kB gzip, the report marks the stylesheet as render-blocking.
 
@@ -1866,12 +1921,43 @@ On a reactive, prebuilt route with large CSS, the compiler checks which componen
 The build reads everything a route renders (layout, nested layouts, page, components, slot content, stores, the bodies of every `<if>`/`<for>` branch, `load`, CSS) and loads only the runtime it needs. You add no flags.
 
 - **Static route**: no directive, no script, no store, no `load`, no `<dialog>` or `[popover]` (layout included). It ships no JS: no runtime, no modulepreload. Links to it and from it are normal page loads with a cross-document view transition. One `@click` or `{}` in the layout makes every route reactive.
+- **SSR route with no JS**: `ssr = true`, and the layout, page and components only read `data`, `params`, `query`, `layout` and `page` (`{}`, `:attr`, `.class`, `:--name`, `<if>`, `<for>`). No `@event`, `:model`, script, store, `<dialog>` or `[popover]`. The server renders the whole page, layout included. The page ships no JS and no `pragma-data`, and the report prints `0` JS. Links to it are normal page loads. If the build is not sure, the route stays reactive.
 - **Reactive route**: one entry module (`/assets/routes/<route>-<hash>.js`) imports the kernel (state, DOM bindings, events) and only the modules the route uses: `<if>`/`<else>`, `<for>` (with long-list slicing), `:model`, enter/leave motion, recursive components, `:--name`, `persist`, `load`. Each block body is in the entry; the browser parses one only when it first renders.
 - **Loaded later**, never preloaded: the router (prefetch, SPA navigation, view transitions) and `log` load when the browser is idle after the first mount; `call`/`stream` load on the first call; overlays load on the first `open()`, or with the page when it has a modal, alert or dropdown. A link clicked before the router is in is a normal page load.
 - Modules used by 2+ routes go to shared chunks in `/assets/chunks/`. `await import()` stays a separate chunk. npm packages stay in `/assets/npm/` (`packages.md`). Asset names are URL-safe: `[id]` becomes `_id_`.
 - The page `modulepreload`s every module its entry imports. The router prefetches the HTML and modules of a link on hover, focus, and when the link enters the viewport, also for links rendered after the page loads (`/app/:id` links included). Viewport prefetch starts after the `load` event and the page's first `/_data` and `/_layout` responses, when the browser is idle, and is off when the user turns on Save-Data. The router requests the clean page URL (`/app`, not `/app/index.html`).
 - A navigation in the app to a route that needs modules not loaded yet loads them before the new page enters.
 - `pragma dev` keeps one file per module; the set of modules is the same.
+
+## Why a route loads JS
+
+`pragma build --explain [route]` tells which line pulled each runtime module into a route. Without `route`, it prints all routes.
+
+```
+/shop  JS 11.6 KB gzip
+  kernel      ← routes/_layout.html:18  {shared.cart.count}
+  list.js     ← routes/shop/_components/cart-summary/cart-summary.html:12  <for item in shared.cart.lines>
+  model.js    ← lib/components/search/search.html:1  :model="$search"
+  net.js      ← routes/shop/index.server.js  export load
+  overlay.js  ← lib/components/alert/alert.html:1  <dialog>
+  chunks
+    /assets/routes/shop/index-a6671459.js    1.7 KB  route entry, routes/shop/index.js
+    /assets/chunks/page-639a654c.js          2.8 KB  kernel
+    /assets/chunks/shared002-913f215b.js     1.5 KB  list.js, model.js, utils/text.js
+/about  static (0 B)
+```
+
+- Each module line gives the first construct that needs the module (layout, page, component or slot content, at the line you wrote). A file without a line means the whole file: a `<script>`, a store (`shared.x`, `export persist`) or a `.server.js` (`export load`, layout data).
+- `overlay.js` loads right after start, not in the first-load size.
+- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a module this route does not use, because other routes use it too.
+
+To make a route lighter:
+
+1. Run `pragma build --explain /route`.
+2. Look at the first line. If it is `kernel ← routes/_layout.html…`, the layout makes every route reactive. Move the interactive part into a component used only where it is needed, or into the page.
+3. For a per-use module (`list.js`, `model.js`, `branch.js`), ask if the construct must change after the page loads. If not, write plain HTML; a form can post with `action` instead of `:model` and `@submit`.
+4. For a large chunk, see what it bundles: move code that runs only after a click to `await import()` ("Lazy-load heavy code").
+5. Build again. When nothing is left, the route prints `static (0 B)`.
 
 ## Before the runtime
 
@@ -1920,6 +2006,32 @@ export function exportXlsx(rows, name) {
 - The first-load JS that `pragma build` prints does not count lazy chunks.
 - Show a pending state if the first load can be slow (`let exporting = true` before the `await`).
 
+A heavy component below the fold (a scroll effect, a player, a chart) loads its code the same way, when it comes near: `mount` imports the module on the first scroll or when an `IntersectionObserver` sees the component. Its prebuilt markup and state stay in the route; only the heavy code waits.
+
+```js
+let ready = false
+
+function mount(el) {
+  const loading = { started: false, closed: false, stop: null }
+  const start = async () => {
+    if (loading.started) return
+    loading.started = true
+    observer.disconnect()
+    const { startPlayer } = await import('../../utils/player.js')
+    if (!loading.closed) loading.stop = startPlayer(el, () => { ready = true })
+  }
+  const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) start() }, { rootMargin: '50% 0px' })
+  observer.observe(el)
+  return () => {
+    loading.closed = true
+    observer.disconnect()
+    loading.stop?.()
+  }
+}
+```
+
+Read the route entry size in `pragma build` after you add a component: a jump of a few kB on a page that was small is a component to load this way.
+
 ## Long lists
 
 A render that runs past 12 ms leaves the rest of each outer `<for>` (not one inside another `<for>` item) for a later task, so the browser can paint and answer input in between. Each task creates at least one more item, from where the last one stopped, until the list is complete. `mount` calls share the same 12 ms: the ones left run in the next task, in order. The later tasks run at background priority (`scheduler.postTask`, else `setTimeout`). You add nothing to the markup.
@@ -1936,11 +2048,41 @@ A navigation by the router swaps pages inside a View Transition. A full page loa
 
 After the first render, a change re-renders only what reads it: a `{}`, `:attr`, `:class`, `:show` or `:--name` binding patches itself, and a change read by `<if>`, `<for>`, `:model` or a component prop re-renders only the element that holds that block or component. A change nobody reads does nothing. An event handler does not re-render the page by itself.
 
+## Images
+
+Put images in `public/` and write the path from the site root (`<img src="/img/hero.avif" alt="...">`).
+
+- `pragma build` copies each `public/` file that a static `src`, `srcset` or `poster` names (on `<img>`, `<source>`, `<video>`) to `/assets/<folder>/<name>-<hash>.<ext>` and writes that URL in the prebuilt HTML and in the SSR output. The browser caches it as `immutable`. The file also stays at its `public/` URL. `:src` and `src="/img/{p.id}.png"` stay as written. `pragma dev` keeps the `public/` URL.
+- A static `<img>` without `width` and `height` gets both from the file header, also in `pragma dev`. With only one of them, the build adds the other in proportion. A value you write is never changed. An SVG gets a size only from numeric `width`/`height` or a `viewBox`.
+- `data:`, `http(s)://`, `//host` URLs and paths with no file in `public/` stay as written, with no size.
+- `pragma check` warns `perf/img-dimensions` on `<img :src>` without `width` and `height`: write the size (or its aspect ratio) of the images that URL shows.
+- `pragma check` warns `perf/lcp-lazy` when the first `<img>` with a static `src` in `<main data-page>` (outside `<if>`/`<for>`) has `loading="lazy"`: it is often the largest paint. Remove `loading="lazy"` from it. When that image is far below the fold and is not the LCP (a video poster under a text hero), write `fetchpriority="low"` next to `loading="lazy"`: the warning stops.
+
+## Video and audio
+
+Put the files in `public/` and write root paths, as for images.
+
+```html
+<video controls playsinline preload="none" width="1920" height="1080" poster="/video/intro-poster.jpg">
+  <source src="/video/intro.webm" type='video/webm; codecs="av01.0.08M.08, opus"'>
+  <source src="/video/intro.mp4" type="video/mp4">
+</video>
+```
+
+- Write `preload="none"` (or `metadata`): the browser downloads nothing until play. Never `preload="auto"` below the fold.
+- List one `<source>` per format with its `type` and codecs, AV1 WebM first and H.264 MP4 last. The browser picks the first it plays; do not pick it in JS with `canPlayType`.
+- `autoplay` plays only with `muted` and `playsinline` (iOS also needs `playsinline` to stay in the page). `pragma check` warns `html/video-autoplay` otherwise. A silent loop of a few seconds is a good preview; start the full video with sound from a button.
+- Set `width` and `height` (or an `aspect-ratio` on the wrapper) so the page does not shift.
+- A poster under the fold that must be responsive is an `<img srcset sizes loading="lazy" fetchpriority="low">` behind the video, not the `poster` attribute (it takes one URL).
+- `pragma dev`, `pragma serve` and the Node server answer `Range` requests for video and audio with `206` and at most 4 MiB per response, so Safari plays and seeks. Cloudflare Workers static assets answer `Range` with the whole file (`200`), and each asset is at most 25 MiB: on Workers, serve video from R2 through an endpoint (`data.md`, "Endpoints").
+- Encode once, by hand: `ffmpeg -i in.mp4 -c:v libsvtav1 -preset 4 -crf 40 -c:a libopus -b:a 128k out.webm` and `ffmpeg -i in.mp4 -c:v libx264 -preset slow -crf 26 -c:a aac -b:a 128k -movflags +faststart out.mp4`. A silent preview: `-ss <start> -t <seconds> -an` with a higher `crf`.
+- Respect `prefers-reduced-motion` and `navigator.connection.saveData`: no autoplay preview then.
+
 ## Rules
 
 - Navigate with `<a href>`. A `<button>` that calls `navigate()` gets no prefetch.
 - Match skeleton shapes to the final content.
-- Set `width` and `height` on every `<img>`. Add `loading="lazy"` below the fold. Store AVIF or WebP images in `public/`.
+- Set `width` and `height` on every `<img :src>` (static images get them from the file). Add `loading="lazy"` below the fold, never on the first image of the page. Store AVIF or WebP images in `public/`.
 - Set `font-display: swap` on custom fonts and declare them with `@font-face` in `lib/theme.css`, with the file in `public/` and a root path (`url('/fonts/x.woff2')`). The build serves the font from a hashed, immutable `/assets/` URL and preloads the fonts the first paint of each page uses (`css.md`). Do not write `<link rel="preload" as="font">` in `_layout.html`.
 - Give `<for>` a stable `key`.
 - Drive per-frame animations (scroll, drag, progress) with `frame` from `'pragma'`: read layout first, then assign state (`state.md`, "Per-frame updates").
@@ -2010,6 +2152,7 @@ Source: https://pragma.leonavas.com/docs/cli.md
 | `pragma dev [--port 5180] [--host 127.0.0.1] [--cf]` | Runs the dev server with WebSocket live reload. Shows an overlay on build errors while valid pages keep working. Starts Node >= 22 when `.server.js` exists. Prints `app/core-outdated` first if `.pragma/` is older than the CLI. `--cf`: Cloudflare bindings in dev (see below). |
 | `pragma check [--strict]` | Checks JS, HTML, CSS, accessibility, and WebMCP tools. `--strict` turns warnings into errors. |
 | `pragma build [--allow-outdated-core]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). |
+| `pragma build --explain [route]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
 | `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Never edits files outside `.pragma/`. |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
@@ -2047,6 +2190,7 @@ Fix the root cause; do not work around a rule.
 | `js/derived-call` | Call derived functions in JS (`empty()`), not as bare values (`if (empty)`). |
 | `js/current-target` | Pass the element with `el` (`@click="move(event, el)"`): in a handler, `event.currentTarget` is the page root. |
 | `js/unread-state` | A store `let` changes but nothing reads it, so nothing re-renders (a counter that "forces" a render). Read the changed value itself through `shared`, or delete the `let`. |
+| `js/unknown-action` | `call('x')`/`stream('x')` runs action `x` of the current page's `.server.js`. A page or component script calls an action that a route showing it does not export (a component is checked on every route that uses it). Add `x` to `export const actions` of each route listed, or call it only from pages that have it (`data.md`). |
 | `js/dollar-in-script` | Write `x` in JS; `$x` is HTML only. |
 | `html/legacy-syntax`, `html/unknown-directive` | Use pragma syntax (`syntax.md`). Replace foreign attributes (`v-if`, `x-show`, `v-bind:href`, `on:click`, `*ngIf`, `[disabled]`, `className`) with pragma forms (`<if path>`, `:show`, `:href`, `@click`). |
 | `html/data-attribute` | Do not write `data-*` by hand. Use short forms (`{path}` instead of `data-text`), `:data-x="path"`, `.name="path"`, `aria-*`, or role/label/id. |
@@ -2059,11 +2203,15 @@ Fix the root cause; do not work around a rule.
 | `html/component`, `html/unknown-component` | Follow component rules (`components.md`). |
 | `html/layout`, `html/title`, `html/head` | Follow layout and SEO rules (`routes.md`). |
 | `html/meta-description` (warning) | Write `<meta name="description">` at the top of the page (1-2 sentences on what it shows), or one in the `<head>` of `routes/_layout.html` for every page (`routes.md`). |
+| `perf/img-dimensions`, `perf/lcp-lazy` (warnings) | Write `width` and `height` on `<img :src>`. Remove `loading="lazy"` from the first image of the page, or add `fetchpriority="low"` when it is far below the fold and is not the LCP (`performance.md`, "Images"). |
+| `html/video-autoplay` (warning) | Add `muted` and `playsinline` to `<video autoplay>`, or remove `autoplay` and start the video from a button (`performance.md`, "Video and audio"). |
 | `html/css-var` | Write `:--name` in lowercase kebab-case. A static value cannot contain `;`, `{`, `}`, or `<` (`css.md`). |
 | `html/class` | Toggle classes with `.name="path"`. Do not use `:class` or `{}` in `class` (`syntax.md`). |
 | `html/interpolation` | Replace `{{ }}` and `${ }` with `{path}` (`syntax.md`). |
 | `html/script`, `html/style-inline`, `html/on-inline` | Put at most one `<script>` (optional `type="module"`) and one `<style>` at the top level of a page or component `.html`. Replace `style="..."` with classes, or with `:--name="path"` and `var(--name)` in CSS (`css.md`). Put JSON-LD `<script type="application/ld+json">` only at the top level of a page (`routes.md`). |
 | `html/json-ld` | Fix invalid JSON or unclosed `{` in JSON-LD strings. Use `{` for a literal brace. |
+| `html/broken-link` (warning with `routes/_middleware.server.js`) | `<a href="/x">` or `<form action="/x">` matches no route, endpoint, `public/` file, or string literal in the middleware (`'/x'`, or a prefix ending in `/`). Use the suggested route or add the page (`routes.md`). |
+| `pwa/manifest`, `pwa/icon`, `pwa/theme-color` | Fix the manifest linked by `<link rel="manifest">`: valid JSON, `name`, `start_url`, `display`, 192x192 and 512x512 icons whose files exist with those sizes, and a `<meta name="theme-color">` equal to `theme_color` (`routes.md`). |
 | `css/unknown-class`, `css/arbitrary-value` | Use classes from `classes.md` or custom classes per `css.md`. |
 | `css/utility-name` | In `lib/theme.css`, do not write a rule whose selector is only a utility name (`.flex`, `.hidden:hover`). Rename the class (`css.md`). |
 | `css/unmatched-selector` (warning) | A page or component selector matches no element its owner writes (slot content, child component markup). Wrap the outside part in `:global(…)` or move the style to the writer (`css.md`). |

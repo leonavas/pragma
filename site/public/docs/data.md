@@ -53,6 +53,19 @@ export const actions = {
 
 `data` is reactive: assigning `data.product.likes` updates the page.
 
+`call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it; otherwise `pragma check` reports `js/unknown-action` at the call.
+
+## Action requests: same origin, JSON only
+
+`POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
+
+- `Sec-Fetch-Site: cross-site` or `same-site` → 403. `same-origin` and `none` pass.
+- Without `Sec-Fetch-Site`, an `Origin` whose host is not the request host → 403.
+- Without both headers (curl, scripts, agents) the request passes. Authenticate those in middleware or in the action.
+- `Content-Type` other than `application/json` → 415. `call` and `stream` send it; a raw client must send it too: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- Both checks run before middleware. Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
+- Behind a proxy, keep the original `Host` header (for example nginx `proxy_set_header Host $host;`). Browsers without `Sec-Fetch-Site` fall back to the `Origin` check, which compares with that host.
+
 ## Server context
 
 `load`, actions, endpoints, and middleware receive one context object:
@@ -96,7 +109,7 @@ export async function load({ locals, params }) {
 
 ## Middleware
 
-`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`.
+`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`. It does not run for an action request refused with 403 or 415.
 
 ```js
 import { redirect } from 'pragma/server'
@@ -123,17 +136,29 @@ A `.server.js` without a sibling `.html` is an endpoint. `routes/files/[name].se
 import { error } from 'pragma/server'
 
 export async function GET({ params, files, request }) {
-  const file = await files.get(params.name, { range: request.headers })
+  if (!files) error(503, 'File storage unavailable')
+  const ranged = request.headers.has('range')
+  const file = await files.get(params.name, ranged ? { range: request.headers } : undefined)
   if (!file) error(404, 'File not found')
-  const headers = new Headers({ 'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream' })
-  if (request.headers.has('range') && file.range) {
-    const end = file.range.offset + file.range.length - 1
-    headers.set('content-range', `bytes ${file.range.offset}-${end}/${file.size}`)
+  const headers = new Headers({
+    'content-type': file.httpMetadata?.contentType ?? 'application/octet-stream',
+    'accept-ranges': 'bytes',
+    'etag': file.httpEtag
+  })
+  if (ranged && file.range) {
+    const suffix = typeof file.range.suffix === 'number'
+    const offset = suffix ? file.size - file.range.suffix : (file.range.offset ?? 0)
+    const length = suffix ? file.range.suffix : (file.range.length ?? file.size - offset)
+    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${file.size}`)
+    headers.set('content-length', String(length))
     return new Response(file.body, { status: 206, headers })
   }
+  headers.set('content-length', String(file.size))
   return new Response(file.body, { headers })
 }
 ```
+
+- A video or audio file needs this endpoint on Workers: Safari plays media only with `206` answers, and Workers static assets ignore `Range`. Each range form matters: `bytes=0-`, `bytes=100-199` and the suffix `bytes=-500`.
 
 - Export only uppercase method handlers. `HEAD` uses `GET` without a body. Other methods get 405 with `Allow`.
 - Every handler returns a `Response`: binary bodies, `206` ranges, `ReadableStream` streams, redirects.
@@ -266,6 +291,8 @@ With `ssr = true`, page and component scripts run once per request on the server
 | `mount(el)`, events | Browser only |
 
 When a script is deferred to the browser, its `$x` bindings fill at boot while the rest of the page renders on the server.
+
+An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (no script, `@event`, `:model`, store or overlay, layout included) ships no JS (`performance.md`). The server renders all of it, `page.error` included. A path that is not in `data` is a server error on that route, so return every key the page reads (`{ article: null }`).
 
 ## Rules
 

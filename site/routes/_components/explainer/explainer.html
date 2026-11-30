@@ -3,7 +3,7 @@
 
   let scene = {
     calm: false, ready: false, playing: false, resumeAt: 0,
-    fullSrc: null, previewSrc: null, previewPreload: 'none', posterHidden: false, posterSrc: null, posterSrcset: null,
+    fullSrc: null, previewSrc: null, previewPreload: 'none', posterHidden: false,
     trackHeight: null, mediaWidth: 0, mediaHeight: 0,
     box: { x: 0, y: 0, w: 0, h: 0, scale: 1, radius: 16 }, clip: { top: 0, right: 0, bottom: 0, left: 0 },
     ringOpacity: 1, copyOpacity: 1, copyShift: 0, copyInert: false, nightOpacity: 0, scrimOpacity: 0,
@@ -91,7 +91,7 @@
     <div class="layer" .ready="$scene.ready">
       <div class="frame" :--clip-top="$scene.clip.top" :--clip-right="$scene.clip.right" :--clip-bottom="$scene.clip.bottom" :--clip-left="$scene.clip.left" :--radius="$scene.box.radius">
         <div class="media" :--media-width="$scene.mediaWidth" :--media-height="$scene.mediaHeight" :--box-x="$scene.box.x" :--box-y="$scene.box.y" :--box-scale="$scene.box.scale">
-          <img :src="$scene.posterSrc" :srcset="$scene.posterSrcset" sizes="(min-width: 72rem) 72rem, 100vw" alt="" width="1920" height="1080" decoding="async" .poster-hidden="$scene.posterHidden">
+          <img src="/explainer/pragma-explainer-960.jpg" srcset="/explainer/pragma-explainer-640.jpg 640w, /explainer/pragma-explainer-768.jpg 768w, /explainer/pragma-explainer-960.jpg 960w, /explainer/pragma-explainer-1280.jpg 1280w, /explainer/pragma-explainer-1920.jpg 1920w" sizes="(min-width: 72rem) 72rem, 100vw" alt="" width="1920" height="1080" loading="lazy" fetchpriority="low" decoding="async" .poster-hidden="$scene.posterHidden">
           <video :src="$scene.previewSrc" :preload="$scene.previewPreload" muted loop playsinline aria-hidden="true" tabindex="-1"></video>
           <video class="full" :src="$scene.fullSrc" controls playsinline preload="none" :tabindex="$fullTabIndex" aria-label="pragma in three minutes" @ended="videoEnded"></video>
           <div class="scrim" :--scrim="$scene.scrimOpacity"></div>

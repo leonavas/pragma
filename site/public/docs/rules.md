@@ -63,6 +63,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 | File locations, `pragma.json`, `.pragma/version` | `structure.md` |
 | Pages, links, params, query, root and nested layouts | `routes.md` |
 | Page title, description, canonical, Open Graph, JSON-LD | `routes.md` (SEO) |
+| Installable app (manifest, icons, theme-color) | `routes.md` (PWA) |
 | Components, props, slots | `components.md` |
 | `<script>`: state, actions, derived values, `mount`, stores | `state.md` |
 | `load`, server actions, skeleton, SSR, `call`/`stream` errors and redirects | `data.md` |
