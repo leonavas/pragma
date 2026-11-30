@@ -62,7 +62,7 @@ function later(promise, ctx) {
   else return promise
 }
 
-export function createHandler({ routes, middleware, service, layout }) {
+export function createHandler({ routes, middleware, service, layout, build = '' }) {
   const table = sortRoutes(routes)
   const markdownFiles = new Map()
   let manifest
@@ -128,6 +128,10 @@ export function createHandler({ routes, middleware, service, layout }) {
       if (!kind && !guarded) return dispatch()
 
       const isApi = api !== null
+      // A tab of another build asking for an action or loader this build no longer has: 409 stale,
+      // before any app code runs, so the tab reloads and replays instead of failing (deploys.md).
+      const client = request.headers.get('x-pragma-build')
+      const skewed = Boolean(build && client && client !== build)
       const start = performance.now()
       const parent = parseTraceparent(request.headers.get('traceparent'))
       const log = createLogger({
@@ -175,9 +179,9 @@ export function createHandler({ routes, middleware, service, layout }) {
         if (md && prefersMarkdown(request.headers.get('accept'))) {
           return withVary(asMarkdown(await env.ASSETS.fetch(new Request(new URL(md, request.url), request))))
         }
-        if (kind === 'data') return data(m, event)
+        if (kind === 'data') return data(m, event, skewed)
         if (kind === 'layout') return layoutData(layout, event)
-        if (kind === 'action') return action(m, api.action, event)
+        if (kind === 'action') return action(m, api.action, event, skewed)
         if (kind === 'endpoint') return endpoint(m, event)
         if (kind === 'page') {
           const res = await page(m, event, layout)
@@ -218,6 +222,7 @@ export function createHandler({ routes, middleware, service, layout }) {
       } else if (!res) {
         res = await resolve()
       }
+      if (build && (isApi || kind === 'page')) headers.set('x-pragma-build', build)
       res = finish(res, { api: isApi, headers, cookies: setCookieLines() })
 
       const status = res.status
@@ -260,11 +265,13 @@ function finish(res, { api, headers, cookies }) {
   }
 }
 
-async function data(m, event) {
+const stale = () => json({ error: { code: 'stale', message: 'The app was updated' } }, 409)
+
+async function data(m, event, skewed) {
   const { request } = event
   if (request.method !== 'GET' && request.method !== 'HEAD') return fail('Method not allowed', 405)
   const load = m?.route.server?.load
-  if (!load) return fail('Route has no data', 404)
+  if (!load) return skewed ? stale() : fail('Route has no data', 404)
   return json({ data: (await load(event)) ?? null })
 }
 
@@ -294,7 +301,7 @@ function refuseAction(request) {
   return null
 }
 
-async function action(m, name, event) {
+async function action(m, name, event, skewed) {
   const { request } = event
   if (request.method !== 'POST') return fail('Method not allowed', 405)
   let decoded
@@ -305,7 +312,7 @@ async function action(m, name, event) {
   }
   const actions = m?.route.server?.actions
   if (!actions || !Object.hasOwn(actions, decoded) || typeof actions[decoded] !== 'function') {
-    return fail(`Unknown action: ${decoded}`, 404)
+    return skewed ? stale() : fail(`Unknown action: ${decoded}`, 404)
   }
   let input = null
   const text = await request.text()

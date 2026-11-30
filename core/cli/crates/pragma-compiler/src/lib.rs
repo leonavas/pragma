@@ -896,6 +896,8 @@ struct Client {
     mods: BTreeMap<PathBuf, Module>,
     deps: deps::Deps,
     docs: Vec<String>,
+    /// Build id (prod only): hash of every client JS file and stylesheet. Empty in dev.
+    build: String,
 }
 
 /// Route CSS of one page: the per-route stylesheet (its URL and text) and the CSS its fonts come from.
@@ -1101,6 +1103,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             ssr: o.ssr,
             layout: p.layout_server.is_some(),
             overlays: o.overlays,
+            actions: o.page.server.as_ref().and_then(|f| sources.get(f)).and_then(|src| pragma_jslint::action_names(src)).is_some_and(|n| !n.is_empty()),
             uses,
             page: o.page.module.as_ref(),
             comps: o.exp.components.values().filter_map(|c| c.module.clone().map(|m| (c.id.clone(), m))).collect(),
@@ -1255,6 +1258,48 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         })
     };
 
+    // Version skew (.pragma/docs/deploys.md): a tab compares its build with the one the server
+    // answers with. The client graph and the contract (loaders and action names per route) count:
+    // a deploy that changes only server internals keeps the id.
+    let build = if prod {
+        let mut parts: Vec<(&String, &String)> = js.iter().collect();
+        parts.sort();
+        let mut all = String::new();
+        for (u, code) in parts {
+            all.push_str(u);
+            all.push('\n');
+            all.push_str(code);
+            all.push('\n');
+        }
+        all.push_str(&css);
+        for rc in &route_css {
+            all.push_str(rc.src.as_deref().unwrap_or(""));
+        }
+        for o in outs {
+            all.push_str(&o.page.pattern);
+            if o.loader {
+                all.push_str(" load");
+            }
+            for name in o.page.server.as_ref().and_then(|f| sources.get(f)).and_then(|src| pragma_jslint::action_names(src)).unwrap_or_default() {
+                all.push(' ');
+                all.push_str(&name);
+            }
+            all.push('\n');
+        }
+        hash8(all.as_bytes())
+    } else {
+        String::new()
+    };
+    if !build.is_empty() {
+        w.write_client(&format!("{}/_pragma/build.json", layout::CLIENT), format!("{{\"build\":\"{build}\"}}\n").as_bytes(), prod);
+    }
+    let html_attrs = if build.is_empty() {
+        String::new()
+    } else if p.config.update == "popup" {
+        format!(" data-build=\"{build}\"")
+    } else {
+        format!(" data-build=\"{build}\" data-update=\"{}\"", p.config.update)
+    };
     let theme_js = mods.contains_key(&p.framework.join("theme.js"));
     let mut manifest = Vec::new();
     for (i, (o, (body, painted, split))) in outs.iter().zip(documents).enumerate() {
@@ -1286,7 +1331,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         let reactive = o.described.is_some();
         let fonts = pragma_css::prune::font_preloads(&rc.font_css, &painted);
         let mut doc = String::with_capacity(4096);
-        doc.push_str(&format!("<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n", html::escape_attr(&p.config.lang)));
+        doc.push_str(&format!("<!doctype html>\n<html lang=\"{}\"{html_attrs}>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n", html::escape_attr(&p.config.lang)));
         match o.exp.head.iter().find_map(|n| match n {
             html::Node::Element(e) if e.is("title") => Some(e),
             _ => None,
@@ -1386,7 +1431,11 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         let total_css_gz = shared_css_gz + rc.gz;
         report.css_gzip_bytes = report.css_gzip_bytes.max(total_css_gz);
         if !o.is_404 {
-            manifest.push(json!({ "pattern": o.page.pattern, "html": html_url, "entry": entry_url, "modules": module_urls, "loader": o.loader, "ssr": o.ssr }));
+            let mut route = json!({ "pattern": o.page.pattern, "html": html_url, "entry": entry_url, "modules": module_urls, "loader": o.loader, "ssr": o.ssr });
+            if !build.is_empty() {
+                route["build"] = json!(build);
+            }
+            manifest.push(route);
             let chunks = entry_url
                 .iter()
                 .chain(&module_urls)
@@ -1422,7 +1471,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         }
     }
 
-    Client { mods, deps, docs }
+    Client { mods, deps, docs, build }
 }
 
 struct ServerRoute {
@@ -1542,6 +1591,9 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         }
         worker.push_str("\nexport default createHandler({\n");
         worker.push_str(&format!("  service: {},\n", json!(p.config.name)));
+        if !client.build.is_empty() {
+            worker.push_str(&format!("  build: {},\n", json!(client.build)));
+        }
         if p.middleware.is_some() {
             worker.push_str("  middleware,\n");
         }

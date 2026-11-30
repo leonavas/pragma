@@ -16,7 +16,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 - A function defines an action (`@click="add"`) or a derived value (`{$total}` in HTML, `total()` in JS).
 - `export let step = 1` declares a prop.
 - `function mount(el) { …; return cleanup }` runs after mount.
-- Import services from `'pragma'`: `import { shared, data, params, query, page, call, stream, navigate, open, close, confirm, frame, layout, log } from 'pragma'`.
+- Import services from `'pragma'`: `import { shared, data, params, query, page, call, stream, navigate, open, close, confirm, frame, layout, log, reload } from 'pragma'`.
 - `<style>` scopes to its component or page (`:global(…)` opts out only its argument).
 - `{path}` inserts escaped text in text and attribute strings (`<p>Hi {$name}</p>`, `href="/shop/{p.id}"`).
 - `:` binds a value (`:href`, `:disabled`). `.` toggles a class. `@` binds an event.
@@ -77,5 +77,6 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 | npm packages (install, selection) | `packages.md` |
 | Commands, `check` rules, upgrade, self-update | `cli.md` |
 | Deploy (Cloudflare Workers), secrets, bindings, domain, CI | `cli.md` (Deploy) |
+| Tabs open during a deploy, update notice (`update` in `pragma.json`), `reload` | `deploys.md` |
 
 Copy the doc example when unsure. If no doc covers a case, tell the user. Then use the simplest code that gives the requested result in all target browsers. `pragma check` is the minimum, not the goal.

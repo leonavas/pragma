@@ -1092,8 +1092,8 @@ impl Scoped<'_> {
                 }
             }
             "page" => {
-                if !matches!(second, Some("loading" | "error")) {
-                    self.err(pos, "html/invalid-path", "page only has page.loading and page.error");
+                if !matches!(second, Some("loading" | "error" | "stale" | "update")) {
+                    self.err(pos, "html/invalid-path", "page only has page.loading, page.error, page.stale and page.update");
                 }
             }
             "props" => {}

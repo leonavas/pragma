@@ -1,6 +1,7 @@
 import { H, K, D, S as SCOPE, DEV, render, update, useTables, get, ctx } from './dom.js'
-import { reactive, readers, create, S } from './state.js'
-import { MAIN, coerce, isPlain, matchPattern, readonlyViews } from './contract.js'
+import { reactive, readers, create, rollback, S } from './state.js'
+import { MAIN, PRAGMA, coerce, isPlain, matchPattern, readonlyViews } from './contract.js'
+import { build, watchBuild } from './trace.js'
 
 export { K }
 
@@ -23,9 +24,11 @@ const quiet = load => () => load().catch(() => {})
 const later = (load, names, pick = m => m) => Object.fromEntries(names.map(k => [k, (...a) => load().then(m => pick(m)[k](...a))]))
 
 let loaded
+const C = Symbol(), O = Symbol(), mounted = new Set(), comps = {}, types = new Set(), shared = {}, dirty = new Set()
 const router = once(() => import('./router.js').then(m => (m.startRouter(api), m)))
 const overlays = once(() => import('./overlay.js').then(m => (m.initOverlays(), (K.overlay = m), schedule(), m)))
 const actions = once(() => import('./action.js'))
+const swaps = once(() => import('./swap.js'))
 const { navigate, redirect } = later(router, ['navigate', 'redirect'])
 const { open, close, confirm } = later(overlays, ['open', 'close', 'confirm'])
 
@@ -36,13 +39,83 @@ const logs = once(() => import('./log.js').then(m => (m.initClientLog(location.h
 const log = { flush: () => real?.flush() }
 for (const l of ['debug', 'info', 'warn', 'error']) log[l] = (msg, attrs) => (real ? real[l](msg, attrs) : (queue.push([l, msg, attrs]), quiet(logs)(), undefined))
 
-const api = { install, enter, leave, log, closeOverlays: () => K.overlay?.closeAll() ?? 0, popOverlay: () => K.overlay?.handlePopState() ?? false, get loaded() { return loaded } }
+// Version skew (deploys.md). `newest` is the newest build this tab has seen. The tab keeps running
+// its own build (action.js is loaded in idle) and moves to the new one when nobody notices: at the
+// next navigation, or after a minute hidden. A call that fails because of the deploy (its chunk is
+// gone, or the server no longer has the action) reloads into the new build with the page carried
+// across and the event replayed. Only what cannot be recovered shows the update notice.
+const MODE = document.documentElement.dataset.update ?? 'popup'
+let newest = null, busy = 0, firing = null, updating = false, watching = false
+const stale = b => {
+  if (!b || b === build || b === newest) return
+  newest = b
+  if (cur) cur.page.stale = true
+  quiet(swaps)()
+  if (watching) return
+  watching = true
+  // An error once a newer build is known may come from the skew, but nothing proves it: notice only.
+  const low = e => lost(e) || swaps().then(m => m.notice(api), noop)
+  addEventListener('error', low)
+  addEventListener('unhandledrejection', low)
+}
+watchBuild(stale)
+const noop = () => {}
+const latest = () => fetch(PRAGMA + 'build.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => j?.build ?? null, () => null)
+// Reload into the newest build. Resolves true when the document is leaving, false when the reload
+// guard refused it (the notice is shown instead).
+const recover = (it, force) => {
+  if (it?.log) rollback(it.log)
+  return swaps().then(m => m.reload(api, it, force), () => (location.reload(), true))
+}
+// A failed call() / stream(): true when a newer deploy caused it and the server ran nothing.
+async function skewed(e) {
+  if (e?.name === 'ActionError') return e.status === 409 && e.body?.code === 'stale'
+  if (!build || e?.name === 'AbortError') return false
+  const b = await latest()
+  return Boolean(b && b !== build && (stale(b), true))
+}
+const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
+const settle = (e, it) => skewed(e).then(s => {
+  if (!s) throw e
+  return recover(it).then(leaving => { if (leaving) return new Promise(noop); throw StaleError() })
+})
+const calm = () => !busy && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
+// An app's own import() of a chunk the deploy removed: confirmed against build.json, it reloads.
+const lost = e => /dynamically imported module|importing a module script failed/i.test(e?.reason?.message ?? '')
+const watchImports = () => addEventListener('unhandledrejection', e => lost(e) && latest().then(b => b && b !== build && (stale(b), recover(null))))
+let hidden = 0
+function watchHidden() {
+  addEventListener('visibilitychange', () => {
+    clearTimeout(hidden)
+    if (document.visibilityState !== 'hidden') return
+    hidden = setTimeout(async () => {
+      stale(newest ?? (await latest()))
+      if (newest && document.visibilityState === 'hidden' && calm()) recover(null)
+    }, 60e3)
+  })
+}
 
-const C = Symbol(), O = Symbol(), mounted = new Set(), comps = {}, types = new Set(), shared = {}, dirty = new Set()
+const api = {
+  install, enter, leave, log, stale,
+  closeOverlays: () => K.overlay?.closeAll() ?? 0,
+  popOverlay: () => K.overlay?.handlePopState() ?? false,
+  get loaded() { return loaded },
+  get next() { return newest },
+  get cur() { return cur },
+  shared, mounted, mode: MODE, adopt: null,
+  // The router found the destination on a newer build: load it as a document, stores carried across.
+  jump: (url, pop, replace) => swaps().then(m => m.save(api, null, url), noop).then(() => (pop ? location.reload() : location[replace ? 'replace' : 'assign'](url))),
+  update() {
+    updating = true
+    if (cur) cur.page.update = true
+  },
+}
+
 let cur, queued, whole, mounts = [], layout = null, slicing = 0
 
 Object.defineProperties(K, Object.getOwnPropertyDescriptors({
   log, redirect, schedule,
+  skew: () => recover(null),
   get cur() { return cur },
   set layout(v) { layout = v },
 }))
@@ -142,9 +215,34 @@ function frame(fn) {
 }
 
 const refresh = () => K.net?.refreshLayout()
-async function* stream(name, input, options) {
-  const m = await actions()
-  try { yield* m.stream(cur.url, name, input, options, navigate) } finally { refresh() }
+// `firing` is read when the call starts: the event whose handler started it, for the replay.
+const stream = (name, input, options) => streaming(firing, name, input, options)
+async function* streaming(it, name, input, options) {
+  let m, sent = false
+  busy++
+  try {
+    try { m = await actions() } catch (e) { await settle(e, it) }
+    try {
+      for await (const v of m.stream(cur.url, name, input, options, navigate)) {
+        sent = true
+        yield v
+      }
+    } catch (e) {
+      if (sent) throw e
+      await settle(e, it)
+    }
+  } finally {
+    busy--
+    refresh()
+  }
+}
+function call(name, input) {
+  const it = firing
+  busy++
+  return actions()
+    .then(m => m.call(cur.url, name, input, navigate))
+    .then(r => (refresh(), r), e => settle(e, it))
+    .finally(() => busy--)
 }
 
 const services = {
@@ -154,7 +252,8 @@ const services = {
   get params() { return cur?.params },
   get query() { return cur?.query },
   get page() { return cur?.page },
-  call: (name, input) => actions().then(m => m.call(cur.url, name, input, navigate)).then(r => (refresh(), r)),
+  call,
+  reload: () => recover(null, true),
 }
 
 const readonly = readonlyViews(isPlain, name => `pragma: "${name}" is a prop: props are read-only, also inside; copy what you change into a let (\`let rows = ${name}.map(row => ({ ...row }))\`)`)
@@ -173,6 +272,7 @@ function instance(el, factory, w) {
     })
   }
   const a = create(target, () => factory?.(o.scope, { __proto__: services, prop })) ?? {}
+  api.adopt?.(target, el)
   for (const k in a) if (k !== 'mount') target[k] = a[k]
   o.mount = a.mount
   mounted.add(o)
@@ -185,6 +285,7 @@ function store(name, [factory, keys]) {
   const a = create(target, () => factory?.(scope, services)) ?? {}
   for (const k in a) target[k] = a[k]
   if (keys?.length) K.persist ? K.persist(target, name, keys) : DEV && fail('persist')
+  api.adopt?.(target, null, name)
   return scope
 }
 const fail = what => { throw new Error(`pragma: ${what} needs ${what}.js (build bug)`) }
@@ -225,7 +326,14 @@ function fire(el, [p, args], e) {
     return
   }
   if (e.type === 'submit') e.preventDefault()
-  fn.apply(self, args.map(a => (a === 0 ? e : a === 1 ? el : Array.isArray(a) ? s && get(s, a) : a.v)))
+  const u = S.u, f = firing, it = (firing = { e, el, log: (S.u = []) })
+  let r
+  try { r = fn.apply(self, args.map(a => (a === 0 ? e : a === 1 ? el : Array.isArray(a) ? s && get(s, a) : a.v))) } finally {
+    S.u = u
+    firing = f
+  }
+  // An async handler whose import() hit a chunk the deploy removed: reload and replay its event.
+  if (build && typeof r?.then === 'function') r.then(null, x => (lost({ reason: x }) ? latest().then(b => { if (!b || b === build) throw x; stale(b); recover(it) }) : Promise.reject(x)))
 }
 
 export function leave() {
@@ -242,7 +350,8 @@ export function enter(R, url, doc, pending) {
   Object.assign(comps, R.comps)
   for (const n in R.stores) shared[n] ??= store(n, R.stores[n])
   if (R.overlays) quiet(overlays)()
-  const p = (cur = { route: R, url, params: matchPattern(R.pattern, url.pathname) ?? {}, query: Object.fromEntries(url.searchParams), page: reactive({ loading: false, error: null }) })
+  if (R.actions) idle(quiet(actions))
+  const p = (cur = { route: R, url, params: matchPattern(R.pattern, url.pathname) ?? {}, query: Object.fromEntries(url.searchParams), page: reactive({ loading: false, error: null, stale: Boolean(newest), update: updating }) })
   const done = R.loader ? K.net.loadData(p, doc, pending) : Promise.resolve()
   p.o = instance(document.querySelector(MAIN), R.page, null)
   whole = 1
@@ -253,11 +362,29 @@ export function enter(R, url, doc, pending) {
 let booted = 0
 const idle = self.requestIdleCallback ?? setTimeout
 
+// The page a reload for a new deploy carried across (swap.js), if this document is its target.
+let snap = null
+try {
+  const s = build && JSON.parse(sessionStorage.getItem('pragma:swap'))
+  if (s) sessionStorage.removeItem('pragma:swap')
+  if (s?.v === 1 && s.url === location.pathname + location.search && Date.now() - s.at < 6e5) snap = s
+} catch {}
+
 export function start(R, applyBlockCss) {
   if (applyBlockCss) R.applyBlockCss = applyBlockCss
   install(R.use)
   if (booted) return
   booted = 1
+  if (build) watchHidden(), watchImports()
+  if (!snap) return boot(R)
+  swaps().then(m => {
+    const after = m.restore(api, snap)
+    boot(R)
+    loaded.then(after)
+  }, () => boot(R))
+}
+
+function boot(R) {
   const url = new URL(location.href), net = K.net
   const pending = R.loader && !R.ssr ? self.__pd ?? net.fetchData(url) : undefined
   const layoutDone = R.layout ? net.loadLayout(R.ssr ? null : self.__pl ?? net.fetchLayout(url), document) : null
@@ -267,5 +394,6 @@ export function start(R, applyBlockCss) {
   idle(() => {
     quiet(logs)()
     quiet(router)()
+    if (build) quiet(swaps)()
   })
 }

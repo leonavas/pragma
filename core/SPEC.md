@@ -302,7 +302,7 @@ The top-level script is the component (no `export default`, `this` or `ctx`):
 - Imports are hoisted out of the per-instance factory. No top-level `await` (do it in `mount()` or
   an action), no `var`, no destructuring `let`, no other `export` (`js/component-script`); `$` and
   `$pragma` are reserved names.
-- Services: `import { shared, data, params, query, page, log, call, stream, navigate, open, close, confirm, frame, layout } from 'pragma'`.
+- Services: `import { shared, data, params, query, page, log, call, stream, navigate, open, close, confirm, frame, layout, reload } from 'pragma'`. `reload()` moves the tab to the newest deploy (docs/deploys.md).
   `frame(fn)` is `requestAnimationFrame` shared by the page: all callbacks run in one frame and their
   state changes reach the DOM in one pass; it returns a cancel function.
   They are live: `data` is undefined until the loader is done (read it in functions, or rely on

@@ -589,6 +589,9 @@ pub struct EntryInput<'a> {
     pub ssr: bool,
     pub layout: bool,
     pub overlays: bool,
+    /// The route's `.server.js` exports actions: the kernel loads `action.js` in idle (`R.actions`),
+    /// so a call after a deploy never needs a chunk the new deploy removed.
+    pub actions: bool,
     pub uses: Uses,
     pub page: Option<&'a PathBuf>,
     pub comps: Vec<(String, PathBuf)>,
@@ -627,7 +630,7 @@ impl Entry {
         }
         let mut r = String::from("const R = {\n");
         r.push_str(&format!("  pattern: {},\n", Value::String(i.pattern.to_string())));
-        for (on, k) in [(i.loader, "loader"), (i.ssr, "ssr"), (i.layout, "layout"), (i.overlays, "overlays")] {
+        for (on, k) in [(i.loader, "loader"), (i.ssr, "ssr"), (i.layout, "layout"), (i.overlays, "overlays"), (i.actions, "actions")] {
             if on {
                 r.push_str(&format!("  {k}: 1,\n"));
             }

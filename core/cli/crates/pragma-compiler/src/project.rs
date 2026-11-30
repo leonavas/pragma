@@ -12,6 +12,8 @@ pub struct Config {
     pub name: String,
     pub lang: String,
     pub webmcp: bool,
+    /// What a tab shows when it must reload for a new deploy: `popup` (default), `event`, `off`.
+    pub update: String,
 }
 
 #[derive(Debug, Clone)]
@@ -292,15 +294,22 @@ impl Project {
                     Some(b) => self.config.webmcp = b,
                     None => self.err("pragma.json", line_of("webmcp"), 1, "app/pragma-json", "\"webmcp\" must be true or false"),
                 },
+                "update" => match val.as_str() {
+                    Some(s @ ("popup" | "event" | "off")) => self.config.update = s.to_string(),
+                    _ => self.err("pragma.json", line_of("update"), 1, "app/pragma-json", "\"update\" must be \"popup\", \"event\" or \"off\""),
+                },
                 "budgets" => {}
                 _ => {
                     let l = line_of(k);
-                    self.err("pragma.json", l, 1, "app/pragma-json", format!("unknown key \"{k}\" (use name, lang, webmcp)"));
+                    self.err("pragma.json", l, 1, "app/pragma-json", format!("unknown key \"{k}\" (use name, lang, webmcp, update)"));
                 }
             }
         }
         if self.config.lang.is_empty() {
             self.config.lang = "en".into();
+        }
+        if self.config.update.is_empty() {
+            self.config.update = "popup".into();
         }
         if self.config.name.is_empty() {
             self.err("pragma.json", 1, 1, "app/pragma-json", "pragma.json needs \"name\"");

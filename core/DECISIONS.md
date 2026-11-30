@@ -791,6 +791,19 @@ entries hold only the what and the why.
   `routes/_middleware.server.js` exists, every path except `/assets/*` and `/_pragma/*`. The
   build writes `dist/server/routes.json` (`{ middleware, endpoints }`) for that decision; the
   client manifest keeps only pages.
+- **[firm v0]** Version skew is the kernel's job, with no infra (docs/deploys.md). Build id
+  (hash of the client graph) in `<html data-build>`, the manifest, `/_pragma/build.json` and the
+  `x-pragma-build` header both ways. A tab never runs two builds: it keeps its own (`action.js`
+  in idle) and moves on navigation (document), after a minute hidden, or when a call fails because
+  of the deploy (chunk gone or `409 stale`, answered before app code runs): undo log of the
+  handler, reload with page, stores, components, fields, focus and scroll carried across, then the
+  event replayed. One automatic reload per target build. What is left shows the notice chosen by
+  `update` (`popup` | `event` | `off`). *Why:* hundreds of deploys a day and Workers assets keep
+  only the current deploy; a bucket of old assets needs infra and does not fix the action
+  contract. *Discarded:* adopting the live DOM (the `data-b` ids are positional and node state
+  lives in each `dom.js`'s symbols), a release per tab (a platform, not a framework), service
+  worker. *Next:* move in the same document (re-render from the new HTML, `dispose` in every
+  runtime module), state fingerprints, skew report in the build.
 
 ## Tool (Rust CLI)
 

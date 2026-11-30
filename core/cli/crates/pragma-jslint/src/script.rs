@@ -29,7 +29,7 @@ const RULE_DOLLAR: &str = "js/dollar-in-script";
 const RULE_CURRENT_TARGET: &str = "js/current-target";
 
 /// Names the virtual module `pragma` exports.
-pub const PRAGMA_EXPORTS: &[&str] = &["shared", "data", "layout", "params", "query", "page", "log", "call", "stream", "navigate", "open", "close", "confirm", "frame"];
+pub const PRAGMA_EXPORTS: &[&str] = &["shared", "data", "layout", "params", "query", "page", "log", "call", "stream", "navigate", "open", "close", "confirm", "frame", "reload"];
 const MUTATORS: &[&str] = &["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
