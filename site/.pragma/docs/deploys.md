@@ -61,6 +61,26 @@ import { reload } from 'pragma'
 - Change actions and loaders additively: a removed or renamed action answers `409 stale` to old
   tabs (they reload and replay). A changed input shape reaches the new code from old tabs.
 - Write state before the first `await` of a handler: the undo log covers the synchronous part.
+- Load code on demand with a plain `import()`, inside `try/catch` or not: the build wraps it, so a
+  chunk a deploy removed reloads and replays before the `catch` runs. Do not rethrow, retry, or add
+  `?v=` for deploys; the `catch` only sees real failures (offline, a bug in the module).
+
+  ```js
+  async function download() {
+    exporting = true
+    try {
+      const { exportTable } = await import('../../utils/export-xlsx.js')
+      exportTable(rows)
+    } catch (failure) {
+      log.warn('export failed', { 'exception.message': failure.message })
+      failed = true
+    } finally {
+      exporting = false
+    }
+  }
+  ```
+- Start the `import()` (or the `call()`) before any other `await` in the handler: the replay repeats
+  the event, and the undo log covers only what ran before the first `await`.
 - Keep what must survive a reload in state, stores or fields: plain values (`string`, `number`,
   `boolean`, arrays, plain objects).
 - `mount()` runs again after a reload: sockets reconnect.
