@@ -1,3 +1,4 @@
 .pragma/dev/
 dist/
 node_modules/
+.wrangler/

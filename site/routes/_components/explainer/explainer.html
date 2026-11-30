@@ -1,0 +1,758 @@
+<script>
+  const posterUrl = '/explainer/pragma-explainer.jpg'
+  const fullSources = { webm: '/video/pragma-explainer.webm?v=1', mp4: '/video/pragma-explainer.mp4?v=1' }
+  const previewSources = { webm: '/video/pragma-explainer-preview.webm?v=1', mp4: '/video/pragma-explainer-preview.mp4?v=1' }
+  const durationSeconds = 178
+  const videoRatio = 16 / 9
+  const openScreens = 1.2
+  const holdScreens = 0.7
+  const scrollSmoothing = 0.1
+  const snapSmoothing = 0.16
+  const enterAt = 0.06
+  const cardRadius = 16
+
+  let calm = false
+  let ready = false
+  let playing = false
+  let resumeAt = 0
+  let fullSrc = null
+  let previewSrc = null
+  let previewPreload = 'none'
+  let posterHidden = false
+  let trackHeight = null
+  let mediaWidth = 0
+  let mediaHeight = 0
+  let box = { x: 0, y: 0, w: 0, h: 0, scale: 1, radius: cardRadius }
+  let clip = { top: 0, right: 0, bottom: 0, left: 0 }
+  let ringOpacity = 1
+  let copyOpacity = 1
+  let copyShift = 0
+  let nightOpacity = 0
+  let peek = { x: 0, y: 0, opacity: 0, on: false }
+  let overlay = { x: 0, y: 0, opacity: 0, on: false }
+  let scrimOpacity = 0
+  let playBar = { opacity: 0, on: false }
+  let scrollThumb = { height: 40, y: 0, awake: false, dragging: false, hidden: true }
+  let copyInert = false
+
+  const controls = { play() {}, stop() {}, overlayFocused() {}, grabThumb() {}, moveThumb() {}, dropThumb() {}, pageBar() {}, ended() {} }
+
+  const formatTime = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+  const lengthLabel = () => formatTime(durationSeconds)
+  const peekLabel = () => resumeAt ? 'Continue the video' : 'Watch the video'
+  const peekAria = () => resumeAt ? `Continue the video with sound, from ${formatTime(resumeAt)}` : `Watch the ${formatTime(durationSeconds)} video with sound`
+  const watchLabel = () => resumeAt ? 'Continue with sound' : 'Watch with sound'
+  const watchAria = () => resumeAt ? `Continue with sound, from ${formatTime(resumeAt)}` : `Watch with sound, ${formatTime(durationSeconds)}`
+  const peekInert = () => !peek.on
+  const overlayInert = () => !overlay.on
+  const playBarInert = () => !playBar.on
+  const fullTabIndex = () => playing ? 0 : -1
+
+  function watch() {
+    controls.play(resumeAt)
+  }
+
+  function close() {
+    controls.stop(false)
+  }
+
+  function overlayFocused() {
+    controls.overlayFocused()
+  }
+
+  function grabThumb(event) {
+    controls.grabThumb(event)
+  }
+
+  function moveThumb(event) {
+    controls.moveThumb(event)
+  }
+
+  function dropThumb() {
+    controls.dropThumb()
+  }
+
+  function pageBar(event) {
+    controls.pageBar(event)
+  }
+
+  function videoEnded() {
+    controls.ended()
+  }
+
+  function mount(el) {
+    const part = name => el.querySelector(`.${name}`)
+    const track = el
+    const stage = part('stage')
+    const center = part('center')
+    const copy = part('copy')
+    const slot = part('slot')
+    const peekButton = part('peek')
+    const watchButton = part('watch')
+    const preview = el.querySelector('.media video')
+    const full = part('full')
+    const probe = part('probe')
+    const thumb = part('thumb')
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
+    const saveData = navigator.connection?.saveData === true
+
+    const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+    const smoothStep = (low, high, value) => {
+      const ratio = clamp((value - low) / (high - low), 0, 1)
+      return ratio * ratio * (3 - 2 * ratio)
+    }
+    const mix = (from, to, t) => from + (to - from) * t
+    const mixRect = (from, to, t) => ({ x: mix(from.x, to.x, t), y: mix(from.y, to.y, t), w: mix(from.w, to.w, t), h: mix(from.h, to.h, t) })
+    const fit = (width, height) => width / height > videoRatio ? { w: height * videoRatio, h: height } : { w: width, h: width / videoRatio }
+
+    previewSrc = preview.canPlayType('video/webm; codecs="av01.0.08M.08"') ? previewSources.webm : previewSources.mp4
+    fullSrc = full.canPlayType('video/webm; codecs="av01.0.08M.08, opus"') ? fullSources.webm : fullSources.mp4
+
+    const view = {
+      stageSeen: true, width: 0, height: 0, stageHeight: 0, below: false, leave: 0,
+      card: { x: 0, y: 0, w: 0, h: 0 }, fitted: { x: 0, y: 0, w: 0, h: 0 }, playRect: { x: 0, y: 0, w: 0, h: 0 },
+      overlayAt: { x: 0, y: 0 }, peekAt: { x: 0, y: 0 }, previewWanted: false
+    }
+
+    function measure() {
+      const screenHeight = probe.offsetHeight || innerHeight
+      const stageBox = stage.getBoundingClientRect()
+      const copyBottom = center.getBoundingClientRect().top - stageBox.top + copy.offsetTop + copy.offsetHeight
+      calm = reduceMotion.matches || copyBottom + 72 > screenHeight
+      view.width = stage.clientWidth
+      view.stageHeight = stage.clientHeight
+      view.height = calm ? screenHeight : view.stageHeight
+      trackHeight = calm ? null : view.height * (1 + openScreens + holdScreens)
+      const small = view.width <= 640
+      const watchWidth = watchButton.offsetWidth
+      const watchHeight = watchButton.offsetHeight
+      const peekWidth = peekButton.offsetWidth
+      const peekHeight = peekButton.offsetHeight
+      const slotBox = slot.getBoundingClientRect()
+      view.card = { x: slotBox.left - stageBox.left, y: slotBox.top - stageBox.top, w: slotBox.width, h: slotBox.height }
+      const card = view.card
+      if (calm) {
+        view.fitted = view.playRect = card
+        view.below = true
+        view.overlayAt = { x: card.x + (card.w - watchWidth) / 2, y: card.y + card.h + 22 }
+      } else {
+        const full = fit(view.width, view.height)
+        view.fitted = { x: (view.width - full.w) / 2, y: (view.height - full.h) / 2, ...full }
+        view.below = view.height - full.h >= 380
+        if (view.below) view.fitted.y = Math.max(64, (view.height - full.h - 150) / 2)
+        const top = small ? 56 : 64
+        const side = small ? 0 : 24
+        const inset = fit(view.width - side * 2, view.height - top * 2)
+        view.playRect = { x: (view.width - inset.w) / 2, y: (view.height - inset.h) / 2, ...inset }
+        if (view.below) {
+          view.overlayAt = { x: (view.width - watchWidth) / 2, y: view.fitted.y + view.fitted.h + 28 }
+          view.playRect = view.fitted
+        } else {
+          const pad = Math.max(20, Math.min(48, view.fitted.w * 0.03))
+          view.overlayAt = { x: view.fitted.x + pad, y: Math.min(view.fitted.y + view.fitted.h, view.height) - pad - watchHeight }
+        }
+        const shown = Math.min(card.h, view.height - card.y)
+        view.peekAt = shown >= peekHeight + 48
+          ? { x: card.x + (card.w - peekWidth) / 2, y: card.y + (shown - peekHeight) / 2 }
+          : { x: (view.width - peekWidth) / 2, y: view.height - peekHeight - 20 }
+      }
+      mediaWidth = view.fitted.w
+      mediaHeight = view.fitted.h
+      ready = true
+      aim(true)
+    }
+
+    function draw(progress, playMix) {
+      const eased = calm ? 0 : smoothStep(0, 1, progress)
+      const frameBox = calm ? view.card : mixRect(view.card, mixRect(view.fitted, view.playRect, playMix), eased)
+      const radius = cardRadius * (1 - eased)
+      clip = { top: frameBox.y, right: view.width - frameBox.x - frameBox.w, bottom: view.stageHeight - frameBox.y - frameBox.h, left: frameBox.x }
+      box = { x: frameBox.x, y: frameBox.y, w: frameBox.w, h: frameBox.h, scale: view.fitted.w ? frameBox.w / view.fitted.w : 1, radius }
+      ringOpacity = calm ? 1 : 1 - smoothStep(0, 0.45, progress)
+
+      const out = calm ? 0 : smoothStep(0, 0.16, progress)
+      copyOpacity = 1 - out
+      copyShift = -48 * out
+      copyInert = out >= 0.6
+      nightOpacity = calm ? 0 : smoothStep(0.06, 0.7, progress)
+      const peekShown = calm || playing ? 0 : 1 - smoothStep(0, 0.1, progress)
+      peek = { x: view.peekAt.x, y: view.peekAt.y + 8 * (1 - peekShown), opacity: peekShown, on: peekShown > 0.6 }
+
+      const want = !calm && !saveData && frameBox.y < view.stageHeight - 24
+      if (want !== view.previewWanted) {
+        view.previewWanted = want
+        if (want) startPreview()
+        else preview.pause()
+      }
+
+      const shown = calm ? (playing ? 0 : 1) : smoothStep(0.7, 1, progress) * (1 - playMix)
+      overlay = { x: view.overlayAt.x, y: view.overlayAt.y + (calm ? 0 : 10 * (1 - shown)), opacity: shown, on: calm ? !playing : shown > 0.85 }
+      scrimOpacity = view.below ? 0 : shown
+      playBar = { opacity: playMix, on: playMix > 0.5 }
+    }
+
+    const motion = { target: 0, current: 0, playTarget: 0, playCurrent: 0, frame: 0, last: 0, focusNext: null }
+    const snapping = { mode: 'top', lastRaw: 0, active: false, startedAt: 0, dragging: false, passing: false, snapTimer: 0, passTimer: 0, barTimer: 0 }
+    const trackTop = () => track.getBoundingClientRect().top + scrollY
+    const fullY = () => trackTop() + view.height * openScreens + 4
+    const rawNow = () => clamp(-track.getBoundingClientRect().top / (view.height * openScreens), 0, 1)
+
+    function aim(jump) {
+      if (calm) {
+        motion.target = motion.current = 0
+        view.leave = 0
+      } else {
+        const trackBox = track.getBoundingClientRect()
+        const raw = clamp(-trackBox.top / (view.height * openScreens), 0, 1)
+        const down = raw > snapping.lastRaw
+        snapping.lastRaw = raw
+        if (snapping.dragging || snapping.passing) snapping.mode = raw >= 0.999 ? 'full' : 'top'
+        else if (!snapping.active) {
+          const exit = Math.max(360, view.height * 0.5) / (view.height * openScreens)
+          if (snapping.mode === 'top' && raw >= 0.999) snapping.mode = 'full'
+          else if (snapping.mode === 'top' && down && raw > enterAt && !jump) goFull()
+          else if (snapping.mode === 'full' && raw < 1 - exit) goTop()
+        }
+        motion.target = snapping.mode === 'full' ? 1 : raw
+        view.leave = smoothStep(view.height, view.height * 0.35, Math.min(view.height, trackBox.bottom))
+        if (playing && (snapping.mode !== 'full' || trackBox.bottom < view.height * 0.6)) stop(true)
+        if (jump) motion.current = motion.target
+      }
+      kick()
+    }
+
+    function kick() {
+      paintBar()
+      if (motion.frame) return
+      motion.last = performance.now()
+      motion.frame = requestAnimationFrame(step)
+    }
+
+    function step(now) {
+      const elapsed = Math.min(64, now - motion.last)
+      motion.last = now
+      const follow = calm ? 1 : 1 - Math.exp(-elapsed / (1000 * (snapping.active ? snapSmoothing : scrollSmoothing)))
+      const followPlay = calm ? 1 : 1 - Math.exp(-elapsed / 110)
+      motion.current += (motion.target - motion.current) * follow
+      motion.playCurrent += (motion.playTarget - motion.playCurrent) * followPlay
+      const done = Math.abs(motion.target - motion.current) < 0.0004 && Math.abs(motion.playTarget - motion.playCurrent) < 0.0004
+      if (done) {
+        motion.current = motion.target
+        motion.playCurrent = motion.playTarget
+      }
+      draw(motion.current, motion.playCurrent)
+      paintBar()
+      if (motion.focusNext && motion.current > 0.985) {
+        motion.focusNext.focus({ preventScroll: true })
+        motion.focusNext = null
+      }
+      motion.frame = done ? 0 : requestAnimationFrame(step)
+    }
+
+    function snapTo(top) {
+      snapping.passing = false
+      clearTimeout(snapping.passTimer)
+      snapping.active = true
+      snapping.startedAt = performance.now()
+      scrollTo({ top, behavior: 'smooth' })
+      clearTimeout(snapping.snapTimer)
+      snapping.snapTimer = setTimeout(endSnap, 1000)
+    }
+
+    function endSnap() {
+      if (!snapping.active) return
+      snapping.active = false
+      clearTimeout(snapping.snapTimer)
+      aim(false)
+    }
+
+    const onScrollEnd = () => {
+      if (snapping.active && performance.now() - snapping.startedAt > 150) endSnap()
+    }
+    const holdScroll = event => {
+      if (snapping.active) event.preventDefault()
+    }
+
+    function goFull(focusTarget) {
+      if (calm) return focusTarget?.focus()
+      snapping.mode = 'full'
+      motion.target = 1
+      snapTo(fullY())
+      motion.focusNext = focusTarget || null
+      kick()
+    }
+
+    function goTop() {
+      snapping.mode = 'top'
+      snapTo(trackTop())
+    }
+
+    function pass(delay = 700) {
+      snapping.passing = true
+      clearTimeout(snapping.passTimer)
+      snapping.passTimer = setTimeout(endPass, delay)
+    }
+
+    function endPass() {
+      if (!snapping.passing) return
+      snapping.passing = false
+      const raw = rawNow()
+      if (!calm && raw > 0.001 && raw < 0.999) raw > 0.5 ? goFull() : goTop()
+      else aim(false)
+    }
+
+    const onClick = event => {
+      if (event.defaultPrevented || !(event.target instanceof Element)) return
+      if (event.target.closest('a[href^="#"]')) pass()
+    }
+    const onFocusIn = event => {
+      if (!stage.contains(event.target) && event.target.matches?.(':focus-visible')) pass()
+    }
+
+    const scrollBar = { thumbHeight: 0, maxY: 1, grab: 0 }
+
+    function virtualY() {
+      if (calm || snapping.dragging) return scrollY
+      const fullTop = fullY()
+      if (scrollY >= fullTop) return scrollY
+      if (snapping.mode === 'full') return fullTop
+      const top = trackTop()
+      return top + motion.current * (fullTop - top)
+    }
+
+    function paintBar() {
+      const screen = innerHeight
+      const pageHeight = document.documentElement.scrollHeight
+      scrollBar.maxY = Math.max(1, pageHeight - screen)
+      scrollBar.thumbHeight = Math.max(40, (screen * screen) / pageHeight)
+      const thumbTop = (clamp(virtualY(), 0, scrollBar.maxY) / scrollBar.maxY) * (screen - scrollBar.thumbHeight)
+      scrollThumb = { ...scrollThumb, height: scrollBar.thumbHeight, y: thumbTop, hidden: pageHeight <= screen + 1 }
+    }
+
+    function wake() {
+      scrollThumb = { ...scrollThumb, awake: true }
+      clearTimeout(snapping.barTimer)
+      snapping.barTimer = setTimeout(() => { scrollThumb = { ...scrollThumb, awake: false } }, 1100)
+    }
+
+    controls.grabThumb = event => {
+      event.preventDefault()
+      event.stopPropagation()
+      snapping.dragging = true
+      scrollBar.grab = event.clientY - thumb.getBoundingClientRect().top
+      thumb.setPointerCapture(event.pointerId)
+      scrollThumb = { ...scrollThumb, dragging: true }
+    }
+    controls.moveThumb = event => {
+      if (!snapping.dragging) return
+      const fraction = clamp((event.clientY - scrollBar.grab) / (innerHeight - scrollBar.thumbHeight), 0, 1)
+      scrollTo({ top: fraction * scrollBar.maxY, behavior: 'instant' })
+    }
+    controls.dropThumb = () => {
+      if (!snapping.dragging) return
+      snapping.dragging = false
+      scrollThumb = { ...scrollThumb, dragging: false }
+      if (!calm) {
+        const raw = rawNow()
+        if (raw > 0 && raw < 1) raw > 0.5 ? goFull() : goTop()
+      }
+      paintBar()
+    }
+    controls.pageBar = event => {
+      if (event.target !== event.currentTarget) return
+      const thumbBox = thumb.getBoundingClientRect()
+      scrollBy({ top: (event.clientY < thumbBox.top ? -1 : 1) * innerHeight * 0.9, behavior: 'smooth' })
+    }
+
+    function startPreview() {
+      if (calm || saveData || playing || !view.stageSeen || !view.previewWanted) return
+      preview.play().then(() => { posterHidden = true }).catch(() => {})
+    }
+
+    const stageObserver = new IntersectionObserver(([entry]) => {
+      view.stageSeen = entry.isIntersecting
+      if (view.stageSeen) startPreview()
+      else preview.pause()
+    }, { threshold: 0 })
+    stageObserver.observe(stage)
+
+    const preload = () => {
+      if (!calm && !saveData) previewPreload = 'auto'
+    }
+
+    function play(startAt = 0) {
+      if (!calm && motion.current < 0.95) goFull()
+      playing = true
+      motion.playTarget = calm ? 0 : 1
+      preview.pause()
+      const seek = () => {
+        if (Math.abs(full.currentTime - startAt) > 0.3) full.currentTime = startAt
+      }
+      if (full.readyState >= 1) seek()
+      else full.addEventListener('loadedmetadata', seek, { once: true })
+      full.muted = false
+      full.play().catch(() => {})
+      full.focus({ preventScroll: true })
+      kick()
+    }
+
+    function stop(byScroll) {
+      if (!playing) return
+      const stoppedAt = full.currentTime || 0
+      full.pause()
+      playing = false
+      motion.playTarget = 0
+      resumeAt = stoppedAt > 3 && stoppedAt < durationSeconds - 3 ? stoppedAt : 0
+      startPreview()
+      kick()
+      requestAnimationFrame(measure)
+      if (!byScroll) watchButton.focus({ preventScroll: true })
+    }
+
+    controls.play = play
+    controls.stop = stop
+    controls.ended = () => {
+      stop(false)
+      resumeAt = 0
+      requestAnimationFrame(measure)
+    }
+    controls.overlayFocused = () => {
+      if (!calm && (motion.current < 0.95 || track.getBoundingClientRect().bottom < view.height - 1)) goFull()
+    }
+
+    const onKeydown = event => {
+      if (event.key === 'Escape' && playing) stop(false)
+    }
+    const onScroll = () => {
+      preload()
+      wake()
+      if (snapping.passing) pass(180)
+      aim(false)
+    }
+
+    addEventListener('scroll', onScroll, { passive: true })
+    addEventListener('scrollend', onScrollEnd)
+    addEventListener('wheel', holdScroll, { passive: false })
+    addEventListener('touchmove', holdScroll, { passive: false })
+    addEventListener('keydown', onKeydown)
+    document.addEventListener('click', onClick)
+    document.addEventListener('focusin', onFocusIn)
+
+    const size = { width: 0, height: 0, screen: 0, frame: 0 }
+    const resizeObserver = new ResizeObserver(() => {
+      cancelAnimationFrame(size.frame)
+      size.frame = requestAnimationFrame(() => {
+        paintBar()
+        if (stage.clientWidth === size.width && stage.clientHeight === size.height && probe.offsetHeight === size.screen) return
+        size.width = stage.clientWidth
+        size.height = stage.clientHeight
+        size.screen = probe.offsetHeight
+        measure()
+      })
+    })
+    resizeObserver.observe(stage)
+    resizeObserver.observe(document.body)
+
+    const onReduceMotion = () => {
+      if (playing) stop(true)
+      measure()
+      if (calm) {
+        preview.pause()
+        posterHidden = false
+      } else startPreview()
+    }
+    reduceMotion.addEventListener('change', onReduceMotion)
+    measure()
+    document.fonts?.ready.then(measure)
+
+    return () => {
+      cancelAnimationFrame(motion.frame)
+      cancelAnimationFrame(size.frame)
+      clearTimeout(snapping.snapTimer)
+      clearTimeout(snapping.passTimer)
+      clearTimeout(snapping.barTimer)
+      stageObserver.disconnect()
+      resizeObserver.disconnect()
+      removeEventListener('scroll', onScroll)
+      removeEventListener('scrollend', onScrollEnd)
+      removeEventListener('wheel', holdScroll)
+      removeEventListener('touchmove', holdScroll)
+      removeEventListener('keydown', onKeydown)
+      document.removeEventListener('click', onClick)
+      document.removeEventListener('focusin', onFocusIn)
+      reduceMotion.removeEventListener('change', onReduceMotion)
+    }
+  }
+</script>
+
+<div id="video" class="track" .calm="$calm" :--track-height="$trackHeight">
+  <section class="stage" .playing="$playing" aria-labelledby="explainer-title">
+    <div class="night" :--night="$nightOpacity" aria-hidden="true"></div>
+
+    <div class="center">
+      <div class="copy" :--copy-opacity="$copyOpacity" :--copy-shift="$copyShift" :inert="$copyInert"><slot></slot></div>
+      <div class="slot"></div>
+    </div>
+
+    <div class="layer" .ready="$ready">
+      <div class="frame" :--clip-top="$clip.top" :--clip-right="$clip.right" :--clip-bottom="$clip.bottom" :--clip-left="$clip.left" :--radius="$box.radius">
+        <div class="media" :--media-width="$mediaWidth" :--media-height="$mediaHeight" :--box-x="$box.x" :--box-y="$box.y" :--box-scale="$box.scale">
+          <img src="/explainer/pragma-explainer.jpg" alt="" width="1920" height="1080" decoding="async" .poster-hidden="$posterHidden">
+          <video :src="$previewSrc" :preload="$previewPreload" muted loop playsinline aria-hidden="true" tabindex="-1"></video>
+          <video class="full" :src="$fullSrc" controls playsinline preload="none" :tabindex="$fullTabIndex" aria-label="pragma in three minutes" @ended="videoEnded"></video>
+          <div class="scrim" :--scrim="$scrimOpacity"></div>
+        </div>
+      </div>
+      <div class="ring" :--box-x="$box.x" :--box-y="$box.y" :--box-width="$box.w" :--box-height="$box.h" :--radius="$box.radius" :--ring="$ringOpacity" aria-hidden="true"></div>
+
+      <button type="button" class="peek" .on="$peek.on" :inert="$peekInert" :--x="$peek.x" :--y="$peek.y" :--opacity="$peek.opacity" :aria-label="$peekAria" @click="watch">
+        <span class="peek-icon"><svg class="size-3" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"></path></svg></span>
+        <span>{$peekLabel}</span>
+        <span class="peek-length" aria-hidden="true">{$lengthLabel}</span>
+      </button>
+
+      <div class="overlay" .on="$overlay.on" :inert="$overlayInert" :--x="$overlay.x" :--y="$overlay.y" :--opacity="$overlay.opacity" @focusin="overlayFocused">
+        <button type="button" class="watch" :aria-label="$watchAria" @click="watch">
+          <svg class="size-4" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"></path></svg>
+          <span>{$watchLabel}</span>
+          <span class="watch-length" aria-hidden="true">{$lengthLabel}</span>
+        </button>
+      </div>
+
+      <div class="play-bar" .on="$playBar.on" :inert="$playBarInert" :--opacity="$playBar.opacity">
+        <p>pragma in three minutes</p>
+        <button type="button" class="close" @click="close">
+          <svg class="size-3.5" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path></svg>
+          Close
+        </button>
+      </div>
+    </div>
+  </section>
+  <div class="probe" aria-hidden="true"></div>
+  <div class="scroll-bar" .awake="$scrollThumb.awake" .dragging="$scrollThumb.dragging" :hidden="$scrollThumb.hidden" aria-hidden="true" @pointerdown="pageBar">
+    <div class="thumb" :--thumb-height="$scrollThumb.height" :--thumb-y="$scrollThumb.y" @pointerdown="grabThumb" @pointermove="moveThumb" @pointerup="dropThumb" @pointercancel="dropThumb"></div>
+  </div>
+</div>
+
+<style>
+  :global(html:has(.track)) { scrollbar-width: none; }
+  :global(html:has(.track)::-webkit-scrollbar) { display: none; }
+
+  .track { position: relative; height: calc(var(--track-height) * 1px); }
+  .track.calm { height: auto; }
+  .probe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 100vh;
+    height: 100svh;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .stage {
+    position: sticky;
+    z-index: 45;
+    top: 0;
+    height: 100vh;
+    height: 100svh;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .track.calm .stage { position: relative; height: auto; overflow: visible; overflow-x: clip; }
+  .night {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: #000;
+    opacity: var(--night, 0);
+    pointer-events: none;
+  }
+
+  .center { position: relative; z-index: 2; padding: clamp(5rem, 14svh, 9rem) 1rem 0; }
+  .copy {
+    position: relative;
+    max-width: 48rem;
+    margin: 0 auto;
+    text-align: center;
+    opacity: var(--copy-opacity, 1);
+    transform: translateY(calc(var(--copy-shift, 0) * 1px));
+    will-change: opacity, transform;
+  }
+  .slot { width: min(100%, 72rem); aspect-ratio: 16 / 9; margin: clamp(2rem, 5svh, 4rem) auto 0; }
+  .track.calm .slot { margin-bottom: 7rem; }
+
+  .layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; visibility: hidden; }
+  .layer.ready { visibility: visible; animation: explainer-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both; }
+  .frame {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    clip-path: inset(calc(var(--clip-top, 0) * 1px) calc(var(--clip-right, 0) * 1px) calc(var(--clip-bottom, 0) * 1px) calc(var(--clip-left, 0) * 1px) round calc(var(--radius, 16) * 1px));
+    will-change: clip-path;
+  }
+  .media {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(var(--media-width, 0) * 1px);
+    height: calc(var(--media-height, 0) * 1px);
+    transform: translate(calc(var(--box-x, 0) * 1px), calc(var(--box-y, 0) * 1px)) scale(var(--box-scale, 1));
+    transform-origin: 0 0;
+    background: #000;
+    will-change: transform;
+  }
+  .media img, .media video {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .media img.poster-hidden { visibility: hidden; }
+  .full { opacity: 0; transition: opacity 260ms linear; }
+  .stage.playing .full { opacity: 1; pointer-events: auto; }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.72), rgb(0 0 0 / 0.36) 16%, rgb(0 0 0 / 0) 34%);
+    opacity: var(--scrim, 0);
+    pointer-events: none;
+  }
+  .ring {
+    position: absolute;
+    z-index: 2;
+    left: 0;
+    top: 0;
+    width: calc(var(--box-width, 0) * 1px);
+    height: calc(var(--box-height, 0) * 1px);
+    border: 1px solid var(--color-line-strong);
+    border-radius: calc(var(--radius, 16) * 1px);
+    box-shadow: var(--shadow-lg);
+    opacity: var(--ring, 1);
+    transform: translate(calc(var(--box-x, 0) * 1px), calc(var(--box-y, 0) * 1px));
+    pointer-events: none;
+  }
+
+  .peek, .overlay {
+    position: absolute;
+    z-index: 3;
+    left: 0;
+    top: 0;
+    opacity: var(--opacity, 0);
+    transform: translate(calc(var(--x, 0) * 1px), calc(var(--y, 0) * 1px));
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .peek.on, .overlay.on { pointer-events: auto; }
+  .track.calm .peek { display: none; }
+  .peek {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem 1rem 0.5rem 0.75rem;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 999px;
+    background: rgb(14 16 20 / 0.72);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 500;
+    box-shadow: 0 14px 40px -14px rgb(0 0 0 / 0.9);
+    backdrop-filter: blur(12px);
+    cursor: pointer;
+  }
+  .peek:hover { background: rgb(14 16 20 / 0.9); }
+  .peek-icon {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-accent-ink);
+  }
+  .peek-length { color: rgb(255 255 255 / 0.6); font-family: var(--font-mono); font-size: 0.75rem; }
+  .watch {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    height: 3rem;
+    padding: 0 1.25rem 0 1rem;
+    border-radius: var(--radius-xl);
+    background: var(--color-accent);
+    color: var(--color-accent-ink);
+    font-weight: 600;
+    box-shadow: 0 18px 44px -14px rgb(0 0 0 / 0.9);
+    cursor: pointer;
+  }
+  .watch-length { opacity: 0.6; font-family: var(--font-mono); font-size: 0.875rem; }
+  @media (min-width: 640px) {
+    .watch { height: 3.5rem; font-size: 1.0625rem; }
+  }
+
+  .play-bar {
+    position: absolute;
+    z-index: 4;
+    left: 0;
+    right: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 4rem;
+    padding: 0 clamp(1rem, 3vw, 2rem);
+    color: rgb(255 255 255 / 0.7);
+    font-size: 0.875rem;
+    opacity: var(--opacity, 0);
+    pointer-events: none;
+  }
+  .play-bar.on { pointer-events: auto; }
+  .track.calm .play-bar { display: none; }
+  .close {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 2.25rem;
+    padding: 0 0.75rem 0 0.625rem;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: var(--radius-lg);
+    background: rgb(14 16 20 / 0.72);
+    color: #fff;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .close:hover { background: rgb(14 16 20 / 0.9); }
+  @media (max-width: 640px) {
+    .play-bar { height: 3.5rem; }
+  }
+
+  .scroll-bar { position: fixed; z-index: 80; top: 0; right: 0; bottom: 0; width: 14px; touch-action: none; }
+  .thumb {
+    position: absolute;
+    top: 0;
+    right: 3px;
+    width: 6px;
+    height: calc(var(--thumb-height, 40) * 1px);
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--color-ink) 32%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-ground) 50%, transparent);
+    opacity: 0.45;
+    transform: translateY(calc(var(--thumb-y, 0) * 1px));
+    transition: opacity 300ms linear, width 140ms ease-out;
+    cursor: grab;
+  }
+  .scroll-bar:hover .thumb, .scroll-bar.awake .thumb, .scroll-bar.dragging .thumb { opacity: 1; }
+  .scroll-bar:hover .thumb, .scroll-bar.dragging .thumb { width: 8px; }
+  .scroll-bar.dragging .thumb { cursor: grabbing; }
+  @media (hover: none) {
+    .scroll-bar { width: 8px; pointer-events: none; }
+    .thumb { right: 2px; width: 4px; }
+  }
+
+  @keyframes explainer-rise {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: none; }
+  }
+</style>
