@@ -1,4 +1,4 @@
-import { traceHeaders } from './trace.js'
+import { traceHeaders, checkBuild } from './trace.js'
 import { actionUrl } from './contract.js'
 
 // Server actions: loaded on the first call() / stream().
@@ -20,7 +20,7 @@ const post = (url, name, input, accept, signal) => fetch(actionUrl(url, name), {
   headers: { accept, 'content-type': 'application/json', ...traceHeaders() },
   body: JSON.stringify(input ?? null),
   signal,
-})
+}).then(checkBuild)
 
 async function failure(res, name) {
   const r = parse(await res.text().catch(() => ''))

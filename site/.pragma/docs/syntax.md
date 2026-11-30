@@ -106,7 +106,7 @@ Use `root.a.b` paths only. Do not use expressions, calls, indexes, or operators.
 | `layout` | `load` result of `routes/_layout.server.js`. |
 | `shared` | Stores (`shared.cart.total`). |
 | `params`, `query` | Path params and query strings. |
-| `page` | `page.loading`, `page.error`. |
+| `page` | `page.loading`, `page.error`, `page.stale`, `page.update` (`deploys.md`). |
 | `<for>` variable | Current loop item. |
 
 Compute every derived value in a script or store function (`const total = () => …`). Value positions (`{}`, `:attr`, `.class`, `:show`, `<if>`, `<for>`) call the function with no arguments.

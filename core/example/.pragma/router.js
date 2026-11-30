@@ -1,4 +1,4 @@
-import { traceHeaders, newTrace } from './trace.js'
+import { traceHeaders, newTrace, build, checkBuild } from './trace.js'
 import { fetchData } from './net.js'
 import { MAIN, MANIFEST, ROUTE_CSS, SHARED_CSS, matchRoute, pageUrl, sortRoutes } from './contract.js'
 
@@ -26,7 +26,7 @@ function entry(url) {
 const pagePath = u => decodeURI(new URL(u, location.href).pathname).replace(/(\/index)?\.html$/, '').replace(/\/$/, '')
 
 function html(u, anyStatus = false) {
-  return fetch(u, { headers: traceHeaders() }).then(r => {
+  return fetch(u, { headers: traceHeaders() }).then(checkBuild).then(r => {
     if (r.redirected && pagePath(r.url) !== pagePath(u)) return Promise.reject(Object.assign(new Error(`redirected to ${r.url}`), { moved: r.url }))
     return r.ok || anyStatus ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))
   })
@@ -104,6 +104,7 @@ function preload(m) {
 }
 
 async function prefetch(href) {
+  if (page.next) return
   const url = new URL(href)
   if (seen.has(where(url)) || where(url) === here) return
   seen.add(where(url))
@@ -183,9 +184,14 @@ export function redirect(to, replace = false) {
 async function go(to, pop, replace) {
   const url = new URL(to, location.href), n = ++seq, t0 = performance.now()
   newTrace()
+  // A tab never runs code of two builds: once a newer deploy is known, a navigation loads the
+  // destination as a document, and the kernel carries the stores across (deploys.md).
+  const skewed = b => (b && build && b !== build && page.stale(b), page.next)
+  if (page.next) return page.jump(url, pop, replace)
   let e, doc, route, pending, css, moved
   try {
     e = await entry(url)
+    if (skewed(e?.build)) return n === seq && page.jump(url, pop, replace)
     if (e?.entry) {
       pending = e.loader && !e.ssr ? fetchData(url) : undefined
       pending?.catch(noop)
@@ -193,6 +199,7 @@ async function go(to, pop, replace) {
       const R = import(e.entry)
       R.catch(noop)
       doc = new DOMParser().parseFromString(await (e.ssr ? html(url, true) : text(pageUrl(e.html))), 'text/html')
+      if (skewed(doc.documentElement.dataset.build)) return n === seq && page.jump(url, pop, replace)
       css = stageRouteCss(doc)
       // Additive: the entry installs what this route needs into the live runtime (again: a no-op).
       route = (await R).default
@@ -201,6 +208,7 @@ async function go(to, pop, replace) {
     } else e = null
   } catch (err) {
     if (err.moved) moved = err.moved
+    else if (page.next) return n === seq && page.jump(url, pop, replace)
     else log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
     e = null
   }

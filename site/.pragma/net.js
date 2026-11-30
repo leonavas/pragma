@@ -1,4 +1,4 @@
-import { traceHeaders } from './trace.js'
+import { traceHeaders, checkBuild } from './trace.js'
 import { DATA_ID, dataUrl, layoutUrl } from './contract.js'
 
 // Loader data (/_data) and layout data (/_layout): for a route with `load`, or any reactive route
@@ -25,8 +25,10 @@ export function loadResult(r) {
 export async function load(response) {
   let r
   try {
-    const res = await response
+    const res = checkBuild(await response)
     r = parse(await res.text())
+    // The route lost its loader in a newer deploy: the kernel reloads into it (deploys.md).
+    if (res.status === 409 && r?.error?.code === 'stale') return K.skew(), null
     if (!res.ok) r = { error: problem(isObject(r) && 'error' in r ? r.error : null, res.status) }
   } catch (e) {
     if (leaving || e.name === 'AbortError') return null

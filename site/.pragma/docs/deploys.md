@@ -1,0 +1,53 @@
+# Deploys: tabs opened before a deploy
+
+A tab keeps the build it opened with. After a deploy, its JS chunks no longer exist on the server
+(assets keep only the current deploy). The kernel moves the tab to the new build at moments the
+person does not notice, and carries the page across. Nothing to configure. Prod builds only.
+
+| Moment | What the tab does | Person sees |
+|---|---|---|
+| A response carries a newer build (`x-pragma-build`) | Marks itself stale (`page.stale`), keeps running its own build. `action.js` was loaded in idle, so calls still work | nothing |
+| Navigation while stale | Loads the destination as a document; stores carried across | a page change |
+| Hidden for a minute while stale, nothing in flight | Reloads with the page carried across | nothing |
+| `call()` / `stream()` fails: its chunk is gone, or the server answers `409 stale` (action or loader removed) | Undoes the handler's state writes, reloads, restores the page, replays the event | a fast page change |
+| An app's own `import()` fails (its chunk is gone, confirmed against `/_pragma/build.json`) | Reloads with the page carried across; the event replayed when the handler started the import | a fast page change |
+| Unrecoverable (reload already tried for that build, or an error after the deploy) | The update notice (`update` in `pragma.json`) | the notice |
+
+Carried across a reload: store, page and component state (a key that changed kind keeps its new
+default), changed form fields, focus and selection, scroll. The replay covers `submit`, `click`,
+`keydown` and `keyup`, within 30 s, only when the server provably ran nothing.
+
+## Update notice
+
+`pragma.json`:
+
+```json
+{ "update": "popup" }
+```
+
+| Value | Behaviour |
+|---|---|
+| `popup` (default) | pragma's own notice: "A new version is available · Reload" (`pt`, `es`, `en` from `lang`); dismissed with × or Esc, never takes focus |
+| `event` | no notice: `page.update` becomes `true` and `window` gets `pragma:update` (`detail.reload()`); the app shows its own |
+| `off` | nothing; the person reloads by hand |
+
+```html
+<if test="page.update">
+  <p role="status">New version. <button @click="reload">Reload</button></p>
+</if>
+```
+
+```js
+import { reload } from 'pragma'
+```
+
+`reload()` moves to the new build now, page carried across.
+
+## Rules for the app
+
+- Change actions and loaders additively: a removed or renamed action answers `409 stale` to old
+  tabs (they reload and replay). A changed input shape reaches the new code from old tabs.
+- Write state before the first `await` of a handler: the undo log covers the synchronous part.
+- Keep what must survive a reload in state, stores or fields: plain values (`string`, `number`,
+  `boolean`, arrays, plain objects).
+- `mount()` runs again after a reload: sockets reconnect.

@@ -35,6 +35,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 - `name` is required.
 - `lang` sets `<html lang>` (default `"en"`).
 - `webmcp` (default `true`) turns every `<form>` into an agent tool and enables `webmcp/*` rules (`webmcp.md`).
+- `update` (default `"popup"`): what a tab shows when a deploy leaves it unable to continue: `"popup"`, `"event"` (the app shows its own) or `"off"` (`deploys.md`).
 
 ## `.pragma/` versioning
 
