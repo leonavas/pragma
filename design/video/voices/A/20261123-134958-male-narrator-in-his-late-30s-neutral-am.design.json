@@ -1,0 +1,36 @@
+{
+  "voice_description": "Male narrator in his late 30s, neutral American accent, low-medium pitch, calm and precise, dry understated humor, close-mic studio sound, unhurried but never sleepy, like a senior engineer explaining something he finds obvious.",
+  "model_id": "eleven_multilingual_ttv_v2",
+  "text": "Ask an AI to build a website. You'll get one of two things. A React app, or a single file of plain HTML, CSS and JavaScript. One of them is slow. The other one doesn't scale. This is pragma. A component is one HTML file. And all of it is one binary, written in Rust. The rules don't live in a prompt the agent can forget. They live in the binary.",
+  "request": {
+    "voice_description": "Male narrator in his late 30s, neutral American accent, low-medium pitch, calm and precise, dry understated humor, close-mic studio sound, unhurried but never sleepy, like a senior engineer explaining something he finds obvious.",
+    "model_id": "eleven_multilingual_ttv_v2",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "Ask an AI to build a website. You'll get one of two things. A React app, or a single file of plain HTML, CSS and JavaScript. One of them is slow. The other one doesn't scale. This is pragma. A component is one HTML file. And all of it is one binary, written in Rust. The rules don't live in a prompt the agent can forget. They live in the binary.",
+    "seed": 101
+  },
+  "previews": [
+    {
+      "generated_voice_id": "d8VgZXzXvp7YjQeqqttc",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/A/20261123-134958-male-narrator-in-his-late-30s-neutral-am-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 22.232,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "SrDvtrwr0tjsnq968sND",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/A/20261123-134958-male-narrator-in-his-late-30s-neutral-am-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 22.38875,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "DAFzV1GwzM9lEGVjjJRg",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/A/20261123-134958-male-narrator-in-his-late-30s-neutral-am-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 25.810791666666667,
+      "language": "en"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+[build]
+# Cache compartilhado por todos os projetos fframes (ffmpeg e Skia compilam uma vez só).
+# Binário em /home/leonavas/.cache/cargo-target/fframes/release/<nome do [[bin]]>.
+target-dir = "/home/leonavas/.cache/cargo-target/fframes"
+
+[env]
+# Prebuilt ffmpeg links x264 v163; build from source against the system x264.
+FFMPEG_FORCE_BUILD = "1"

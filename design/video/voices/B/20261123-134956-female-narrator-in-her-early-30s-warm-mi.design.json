@@ -1,0 +1,36 @@
+{
+  "voice_description": "Female narrator in her early 30s, warm mid-range voice, light American accent, friendly and energetic, smiles while talking, conversational rhythm with clear articulation, modern tech-explainer tone, studio quality.",
+  "model_id": "eleven_multilingual_ttv_v2",
+  "text": "You asked an AI for a website. It gave you React. Again. Or, on a good day, one plain HTML file. Here's the thing: the HTML file is faster. A lot faster. Meet pragma. It's plain HTML, CSS and JavaScript that scales. Here's the best part: it's one binary, built in Rust. No Vite, no esbuild, no config. Install it and go.",
+  "request": {
+    "voice_description": "Female narrator in her early 30s, warm mid-range voice, light American accent, friendly and energetic, smiles while talking, conversational rhythm with clear articulation, modern tech-explainer tone, studio quality.",
+    "model_id": "eleven_multilingual_ttv_v2",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "You asked an AI for a website. It gave you React. Again. Or, on a good day, one plain HTML file. Here's the thing: the HTML file is faster. A lot faster. Meet pragma. It's plain HTML, CSS and JavaScript that scales. Here's the best part: it's one binary, built in Rust. No Vite, no esbuild, no config. Install it and go.",
+    "seed": 202
+  },
+  "previews": [
+    {
+      "generated_voice_id": "8nWJkrb73OMW5MI40fl2",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/B/20261123-134956-female-narrator-in-her-early-30s-warm-mi-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 24.922625,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "cVnDk2Ekm8qeFJsdijoV",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/B/20261123-134956-female-narrator-in-her-early-30s-warm-mi-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 24.687541666666668,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "pZFH613zrpHnZCKJbtXL",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/B/20261123-134956-female-narrator-in-her-early-30s-warm-mi-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 23.224666666666668,
+      "language": "en"
+    }
+  ]
+}

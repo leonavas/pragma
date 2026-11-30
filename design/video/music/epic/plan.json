@@ -1,0 +1,10 @@
+{"chunks":[
+{"text":"[Intro]\n{solo felt piano motif, intimate}","duration_ms":15000,"positive_styles":["hybrid cinematic electronic","instrumental","felt piano motif","soft ticking pulse","96 BPM","D minor","modern trailer build","great production quality","sparse","intimate"],"negative_styles":["vocals","choir","drums","EDM drop"]},
+{"text":"[Build 1]\n{low synth pulse joins the piano}","duration_ms":25000,"positive_styles":["low pulsing synth bass","piano motif continues","subtle cello drone","light ticking hi-hat","slowly growing tension"],"negative_styles":["vocals","big drums"]},
+{"text":"[Build 2]\n{strings ostinato and soft toms}","duration_ms":25000,"positive_styles":["string ostinato","soft tom pattern","pulse tightens","rising tension","wider stereo"],"negative_styles":["vocals","full drums"]},
+{"text":"[Build 3]\n{everything rises, riser, then one beat of silence}","duration_ms":30000,"positive_styles":["layered strings rising","toms building","synth arpeggio","big riser","crescendo","ends on a sudden stop"],"negative_styles":["vocals","release"]},
+{"text":"[Reveal]\n{huge lift to major, the motif on big synths}","duration_ms":35000,"positive_styles":["key change to F major","massive warm impact","full hybrid drums","wide synth pads","piano motif on big brass-like synths","hopeful","powerful"],"negative_styles":["vocals","choir","dubstep"]},
+{"text":"[Drive]\n{driving and punchy}","duration_ms":25000,"positive_styles":["driving pulse","punchy percussion hits","staccato strings","momentum","energetic","bigger than before"],"negative_styles":["vocals","softer"]},
+{"text":"[Climax]\n{full epic peak}","duration_ms":30000,"positive_styles":["epic climax","full orchestra and synths","soaring motif","huge drums","triumphant","maximum energy","goosebumps"],"negative_styles":["vocals","choir lyrics","fade"]},
+{"text":"[Ending]\n{final big hit, piano motif rings out}","duration_ms":15000,"positive_styles":["final huge hit","then solo piano motif in major","resolved","proud ending"],"negative_styles":["vocals","fade out"]}
+]}

@@ -1,0 +1,35 @@
+{
+  "voice_description": "A woman in her mid 30s giving the opening talk of a tech conference she believes in. Warm, grounded, passionate, quiet intensity that grows, clear articulation, deliberate pauses, a hint of a smile on the hopeful lines, natural breaths, human imperfections. American English. A speaker on a stage, not an announcer.",
+  "model_id": "eleven_ttv_v3",
+  "text": "The web was fast once. One file. HTML, CSS, a little JavaScript. You clicked, and it was there. Then we got clever. And somewhere, on a cheap phone, on a slow connection, someone is still waiting. We think the web deserves better. This is pragma. Fast, like the web used to be. Built to scale, like it never was.",
+  "request": {
+    "voice_description": "A woman in her mid 30s giving the opening talk of a tech conference she believes in. Warm, grounded, passionate, quiet intensity that grows, clear articulation, deliberate pauses, a hint of a smile on the hopeful lines, natural breaths, human imperfections. American English. A speaker on a stage, not an announcer.",
+    "model_id": "eleven_ttv_v3",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "The web was fast once. One file. HTML, CSS, a little JavaScript. You clicked, and it was there. Then we got clever. And somewhere, on a cheap phone, on a slow connection, someone is still waiting. We think the web deserves better. This is pragma. Fast, like the web used to be. Built to scale, like it never was."
+  },
+  "previews": [
+    {
+      "generated_voice_id": "YaWvTY6uPlWEzS5pbXwi",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/F/20261123-140226-a-woman-in-her-mid-30s-giving-the-openin-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 24.112833333333334,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "WHIHfTzQpMdfZEoLzSBu",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/F/20261123-140226-a-woman-in-her-mid-30s-giving-the-openin-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 27.40425,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "ZJa9pxmnTq6Z1h6jBPU9",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/F/20261123-140226-a-woman-in-her-mid-30s-giving-the-openin-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 29.076083333333333,
+      "language": "en"
+    }
+  ]
+}

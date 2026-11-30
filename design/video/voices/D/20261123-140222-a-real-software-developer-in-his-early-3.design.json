@@ -1,0 +1,35 @@
+{
+  "voice_description": "A real software developer in his early 30s presenting his own open source project at a demo day. Excited but relaxed, genuinely proud, speaks like he's talking to friends, natural breaths, small smiles in the voice, varied pitch, quick rhythm with deliberate pauses, slight warmth and rasp. American English. Not a narrator, not an announcer.",
+  "model_id": "eleven_ttv_v3",
+  "text": "Okay. Quick experiment. Ask any AI to build you a website. Nine times out of ten? React. The tenth time, you get one big HTML file. And here's the funny part: the HTML file is the fast one. So I built pragma. It's plain HTML, CSS and JavaScript, that scales. And honestly? This is the part I'm proudest of. Unknown class? Unclosed tag? Nope. It won't build.",
+  "request": {
+    "voice_description": "A real software developer in his early 30s presenting his own open source project at a demo day. Excited but relaxed, genuinely proud, speaks like he's talking to friends, natural breaths, small smiles in the voice, varied pitch, quick rhythm with deliberate pauses, slight warmth and rasp. American English. Not a narrator, not an announcer.",
+    "model_id": "eleven_ttv_v3",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "Okay. Quick experiment. Ask any AI to build you a website. Nine times out of ten? React. The tenth time, you get one big HTML file. And here's the funny part: the HTML file is the fast one. So I built pragma. It's plain HTML, CSS and JavaScript, that scales. And honestly? This is the part I'm proudest of. Unknown class? Unclosed tag? Nope. It won't build."
+  },
+  "previews": [
+    {
+      "generated_voice_id": "IW7e8k2nNbazFK3S37xC",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/D/20261123-140222-a-real-software-developer-in-his-early-3-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 25.314458333333334,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "5abY3O8M1j8l2CXkBx8u",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/D/20261123-140222-a-real-software-developer-in-his-early-3-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 22.754458333333332,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "JBbwLIBc3eii6LZsLGsn",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/D/20261123-140222-a-real-software-developer-in-his-early-3-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 29.807541666666665,
+      "language": "en"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "voice_id": "IW7e8k2nNbazFK3S37xC",
+  "name": "pragma founder",
+  "category": "generated",
+  "fine_tuning": {
+    "is_allowed_to_fine_tune": false,
+    "state": {},
+    "verification_failures": [],
+    "verification_attempts_count": 0,
+    "manual_verification_requested": false,
+    "progress": {},
+    "message": {},
+    "language": null,
+    "dataset_duration_seconds": null,
+    "verification_attempts": null,
+    "slice_ids": null,
+    "manual_verification": null,
+    "max_verification_attempts": null,
+    "next_max_verification_attempts_reset_unix_ms": null
+  },
+  "labels": {
+    "use_case": "narration",
+    "language": "en"
+  },
+  "description": "Software developer in his early 30s presenting his own open source project at a demo day. Excited but relaxed, proud, natural, warm.",
+  "preview_url": "https://storage.googleapis.com/eleven-public-prod/database/workspace/5d6f7f09e1b04ee386323ff0b150d677/voices/IW7e8k2nNbazFK3S37xC/3ef00086-23fe-4801-8d48-4f000918eafe.mp3",
+  "available_for_tiers": [],
+  "settings": {
+    "stability": 0.5,
+    "use_speaker_boost": true,
+    "similarity_boost": 0.75,
+    "style": 0.0,
+    "speed": 1.0
+  },
+  "high_quality_base_model_ids": [],
+  "verified_languages": [],
+  "is_legacy": false,
+  "is_mixed": false,
+  "created_at_unix": 1795453512,
+  "samples": null,
+  "sharing": null,
+  "collection_ids": null,
+  "safety_control": null,
+  "voice_verification": null,
+  "permission_on_resource": null,
+  "is_owner": null,
+  "favorited_at_unix": null,
+  "is_bookmarked": null,
+  "recording_quality": null,
+  "labelling_status": null,
+  "recording_quality_reason": null,
+  "orb_thumbnail_signed_urls": null
+}

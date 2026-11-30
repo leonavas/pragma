@@ -1,0 +1,58 @@
+{
+ "duration": 178.36,
+ "music_offset": 5.34,
+ "final": 173.36,
+ "music_end_hit": 195.35,
+ "segments": [
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-full/20261123-144805_okay-quick-experiment-ask-any-ai-to-build-you-a-we.mp3",
+   "src_start": 0.0,
+   "src_end": 16.12,
+   "at": 1.0
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-full/20261123-144805_okay-quick-experiment-ask-any-ai-to-build-you-a-we.mp3",
+   "src_start": 16.12,
+   "src_end": 33.685,
+   "at": 17.92
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-p3/20261130-064147_p3.mp3",
+   "src_start": 0.0,
+   "src_end": 20.135,
+   "at": 36.185,
+   "gain_db": -1.4
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-full/20261123-144805_okay-quick-experiment-ask-any-ai-to-build-you-a-we.mp3",
+   "src_start": 51.57,
+   "src_end": 71.555,
+   "at": 57.02
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-p5/20261130-064147_p5.mp3",
+   "src_start": 0.0,
+   "src_end": 27.715,
+   "at": 78.905,
+   "gain_db": -1.0
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-full/20261123-144805_okay-quick-experiment-ask-any-ai-to-build-you-a-we.mp3",
+   "src_start": 94.28,
+   "src_end": 117.28,
+   "at": 107.52
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-full/20261123-144805_okay-quick-experiment-ask-any-ai-to-build-you-a-we.mp3",
+   "src_start": 117.28,
+   "src_end": 142.455,
+   "at": 131.42
+  },
+  {
+   "voice": "/home/leonavas/projects/personal/pragma/design/video/prod/voice-close/20261123-150326_that-s-pragma-the-speed-of-plain-html-with-everyth.mp3",
+   "src_start": 0.0,
+   "src_end": 12.86,
+   "at": 158.605
+  }
+ ]
+}

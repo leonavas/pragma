@@ -1,0 +1,15 @@
+Okay. Quick experiment. Ask any AI to build you a website. [short pause] Most of the time? React. It's what they've seen the most. Sometimes you get one big HTML file instead. [laughs softly] And here's the funny part: the HTML file is the fast one.
+
+I've built for the web for years, and this one bugs me. We ship a whole framework to the browser before the user sees anything. A runtime, a virtual DOM, hydration. Tens of kilobytes of JavaScript… for a button and a form. On a cheap phone, people just sit there. [short pause] Waiting.
+
+And look, the best frameworks get it. Astro sends zero JavaScript, until you need one interactive thing, and then React walks back in through an island. SvelteKit is way leaner, but by default every page boots the app, even one with nothing to click. So you're always picking. Light, or reactive. [short pause] Why not both?
+
+Plain HTML, CSS and JavaScript is still the fastest thing we have. But it doesn't scale. No components, so you copy the header everywhere and it slowly drifts. No state, so you wire every click by hand. No build, so every page drags everything along. And when an agent writes it? Every file comes out a little different.
+
+So I built pragma. [short pause] It's plain HTML, CSS and JavaScript… that scales. A component is just an HTML file. A let is state, a function is an action, and the page updates itself. Every page ships only what it uses. A page with a counter? About five kilobytes of JavaScript. A page that only shows content, even one rendered on the server? Zero. And it shows up ready, on the very first paint.
+
+The whole thing is one binary, written in Rust. It compiles, checks, serves and bundles. No Vite. No esbuild. No config. You install it, and that's it. And there's a linter built in, also in Rust, that reads your JavaScript, HTML, CSS and accessibility. Unknown class? Unclosed tag? A button with no label? [short pause] Nope. It won't build.
+
+And this is the part I'm proudest of. pragma is made for agents. Every app comes with an AGENTS.md and the full docs, right inside. One clear way to do each thing. When the agent slips, pragma tells it the file, the line, the rule, and the fix. It fixes it, checks again, done. The rules aren't a suggestion in a prompt. They're in the binary. [short pause] So any agent ships a site that's fast and accessible.
+
+That's pragma. The speed of plain HTML, with everything you need to scale. [short pause] Give it a try. Ask your agent to build with it. Then deploy it, [short pause] and feel the difference from the very first load.

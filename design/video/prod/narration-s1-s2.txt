@@ -1,0 +1,3 @@
+Okay. Quick experiment. Ask any AI to build you a website. [short pause] Most of the time? React. It's what they've seen the most. Sometimes you get one big HTML file instead. [laughs softly] And here's the funny part: the HTML file is the fast one.
+
+I've built for the web for years, and this one bugs me. We ship a whole framework to the browser before the user sees anything. A runtime, a virtual DOM, hydration. Tens of kilobytes of JavaScript… for a button and a form. On a cheap phone, people just sit there. [short pause] Waiting.

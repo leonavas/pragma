@@ -1,0 +1,1 @@
+That's pragma. The speed of plain HTML, with everything you need to scale. [short pause] Give it a try. Ask your agent to build with it. Then deploy it, [short pause] and feel the difference from the very first load.

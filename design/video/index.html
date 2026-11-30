@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pragma video plan</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<style>
+:root{--bg:oklch(0.158 0.006 255);--sunk:oklch(0.132 0.006 255);--raised:oklch(0.21 0.008 255);--line:oklch(0.3 0.01 255);--ink:oklch(0.95 0.005 255);--muted:oklch(0.7 0.01 255);--accent:#c8f560}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 16px 96px}
+h1{color:var(--accent);font-family:ui-monospace,monospace;margin:0 0 4px}h2{color:var(--accent);margin-top:48px;border-top:1px solid var(--line);padding-top:24px}
+.sub{color:var(--muted);margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card b{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.card span{font-size:15px}
+.pend{border-color:oklch(0.53 0.12 70)}.pend b{color:oklch(0.75 0.12 70)}
+blockquote{margin:12px 0;padding:10px 18px;background:var(--raised);border-left:3px solid var(--accent);border-radius:4px;font-size:17px}
+blockquote strong{color:var(--accent);font-family:ui-monospace,monospace;font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--raised)}
+code{background:var(--raised);padding:1px 5px;border-radius:4px;font-size:.9em}
+.aud{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:8px 0}.aud span{min-width:280px;font-size:14px}audio{flex:1;min-width:240px;max-width:480px}
+figure{margin:0}figure img{width:100%;border-radius:6px;display:block}figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.hero img{border:2px solid var(--accent)}
+ul{padding-left:20px}
+</style></head><body><main>
+<h1>pragma · explainer video</h1>
+<p class="sub">Consolidated decisions · English · direction D "The Founder's Pitch" · nothing produced yet</p>
+
+<div class="grid">
+<div class="card"><b>Concept</b><span>D · The Founder's Pitch: the creator, first person, "this bugged me, so I built pragma"</span></div>
+<div class="card"><b>Language</b><span>English only (for now)</span></div>
+<div class="card"><b>Length / pace</b><span>~3:15 · 145–155 wpm · a visual change every 3–5 s · one big moment at the reveal</span></div>
+<div class="card"><b>Voice</b><span>D · voice 1, saved in ElevenLabs as <code>pragma founder</code> (<code>IW7e8k2nNbazFK3S37xC</code>) · TTS <code>eleven_v4</code>, stability 0.3</span></div>
+<div class="card"><b>Visual</b><span>C's particle field (dark, lime, shallow DOF) + A's real UI as glass cards</span></div>
+<div class="card"><b>Logo</b><span>Always the real Pipe mark from <code>design/logo/pipe.svg</code>, composited. Never AI-drawn.</span></div>
+<div class="card"><b>Claims</b><span>No guessed numbers. "Most of the time, React", not "9 out of 10".</span></div>
+<div class="card"><b>Music</b><span>Epic build: hybrid cinematic, one crescendo to the end, lift at the reveal</span></div>
+</div>
+
+<h2>Draft: full video (2:50)</h2>
+<video controls preload="metadata" src="out/pragma-explainer-draft.mp4" style="width:100%;border-radius:8px;border:1px solid var(--line)"></video>
+<p class="sub">fframes (<code>film/</code>) · voice <code>pragma founder</code> · Eleven epic track (first 39 s) · SFX ElevenLabs. Rebuild: <code>python3 prod/timeline.py</code> → <code>cargo build --release</code> in <code>film/</code> → render → <code>python3 prod/mix_audio.py film/out.mp4 out/pragma-explainer-draft.mp4</code>.</p>
+<h2>Voice</h2>
+<div class="aud"><span>pragma founder (preview, reads the old hook)</span><audio controls preload="none" src="voices/D/20261123-140222-a-real-software-developer-in-his-early-3-1.mp3"></audio></div>
+
+<h2>Music: chosen direction "epic build"</h2>
+<div class="aud"><span><b style="color:var(--accent)">Eleven Music · full 3:20 · plan by beat (recommended)</b></span><audio controls preload="none" src="music/epic/eleven/20261123-140853-plan-intro.mp3"></audio></div>
+<div class="aud"><span>Lyria 3.5 · 2:59 · same brief</span><audio controls preload="none" src="music/epic/lyria/20261123-140923_a-3-minute-20-second-instrumental-hybrid-cinematic.wav"></audio></div>
+<p class="sub">Hybrid cinematic electronic, 96 BPM, D minor → F major. One continuous crescendo: piano alone → pulse → strings → riser and stop → big lift at the reveal (~1:35) → drive → epic climax → final hit + piano. Plan: <code>music/epic/plan.json</code>. Loudness of the Eleven track rises from −28 LUFS at 0:10 to −10 LUFS at 3:00, with the jump at ~1:30. The Lyria one is loud from 0:20 and flat after.</p>
+<details><summary class="sub">Earlier 30 s clips (Lyria)</summary>
+<div class="aud"><span>1. Warm indie electronic · 104 BPM · G major</span><audio controls preload="none" src="music/1/20261123-140634_warm-indie-electronic-background-music-for-a-tech.mp3"></audio></div><div class="aud"><span>2. Uplifting chill house · 112 BPM · A major</span><audio controls preload="none" src="music/2/20261123-140638_uplifting-modern-chill-house-background-music-for.mp3"></audio></div><div class="aud"><span>3. Hopeful cinematic pulse · 96 BPM · D minor → F major</span><audio controls preload="none" src="music/3/20261123-140635_hopeful-cinematic-electronic-pulse-for-a-keynote-s.mp3"></audio></div>
+</details>
+
+<h2>Visual references</h2>
+<div class="grid"><figure class="hero"><a href="frames/D/20261123-reveal-real-logo.jpg" target="_blank"><img src="frames/D/20261123-reveal-real-logo.jpg" alt=""></a><figcaption>Reveal with the real Pipe mark (composited from design/logo/pipe.svg)</figcaption></figure><figure class=""><a href="frames/D/20261123-140209-cinematic-key-frame-dark-void-with-a-soft-field-of.jpg" target="_blank"><img src="frames/D/20261123-140209-cinematic-key-frame-dark-void-with-a-soft-field-of.jpg" alt=""></a><figcaption>Mood reference: particles + glass cards (no logo)</figcaption></figure></div>
+
+<div id="narr"></div><div id="vis"></div><div id="sfx"></div>
+
+<h2>Still open</h2>
+<ul>
+<li>Confirm the Eleven epic track by ear (the 1:35 stop and lift must hit the reveal).</li>
+<li>Measure the numbers the video shows: JS of React/Next, Astro + island and SvelteKit for the same page; Lighthouse; <code>pragma check</code> time.</li>
+<li>Decide on "any agent, every time": keep it or soften it.</li>
+<li>Production: a new scene-based fframes project (the skill template is a shader loop), particle shader + UI cards.</li>
+</ul>
+</main>
+<script>
+const R={"narr": "## Narration (\u2248 480 words, ~3:15)\n\n> **[0:00 Hook]**\n> Okay. Quick experiment. Ask any AI to build you a website. [short pause] Most of the time? React.\n> It's what they've seen the most. Sometimes you get one big HTML file instead. [laughs softly] And\n> here's the funny part: the HTML file is the fast one.\n>\n> **[Problem]**\n> I've built for the web for years, and this one bugs me. We ship a whole framework to the browser\n> before the user sees anything. A runtime, a virtual DOM, hydration. Tens of kilobytes of\n> JavaScript\u2026 for a button and a form. On a cheap phone, people just sit there. Waiting.\n>\n> **[Best frameworks]**\n> And look, the best frameworks get it. Astro sends zero JavaScript, until you need one interactive\n> thing, and then React walks back in through an island. SvelteKit is way leaner, but every page\n> still carries a runtime and hydration. So you're always picking. Light, or reactive. [short\n> pause] Why not both?\n>\n> **[HTML doesn't scale]**\n> Plain HTML, CSS and JavaScript is still the fastest thing we have. But it doesn't scale. No\n> components, so you copy the header everywhere and it slowly drifts. No state, so you wire every\n> click by hand. No build, so every page drags everything along. And when an agent writes it? Every\n> file comes out a little different.\n>\n> **[Reveal]** *(music opens, 1.5 s)*\n> So I built pragma. [short pause] It's plain HTML, CSS and JavaScript\u2026 that scales. A component is\n> just an HTML file. A `let` is state, a function is an action, and the page updates itself. Every\n> page ships only what it uses. The starter page? Twelve and a half kilobytes of JavaScript, router\n> included. And it shows up ready, on the very first paint.\n>\n> **[Rust]**\n> The whole thing is one binary, written in Rust. It compiles, checks, serves and bundles. No Vite.\n> No esbuild. No config. You install it, and that's it. And there's a linter built in, also in\n> Rust, that reads your JavaScript, HTML, CSS and accessibility. Unknown class? Unclosed tag? A\n> button with no label? [short pause] Nope. It won't build.\n>\n> **[Agents]**\n> And this is the part I'm proudest of. pragma is made for agents. Every app comes with an\n> AGENTS.md and the full docs, right inside. One clear way to do each thing. When the agent slips,\n> pragma tells it the file, the line, the rule, and the fix. It fixes it, checks again, done. The\n> rules aren't a suggestion in a prompt. They're in the binary. [short pause] So any agent, every\n> time, ships a site that's fast and accessible.\n>\n> **[Close]**\n> That's pragma. The speed of plain HTML, with everything you need to scale. Grab it with one line,\n> or just hand the prompt to your agent. [short pause] Honestly? I can't wait to see what you build.\n", "vis": "## Visual plan\n\n- **Hook:** a single prompt line in the dark; particles drift. Two glass cards slide out: a\n  `node_modules` tree that never ends, and one `index.html`.\n- **Problem:** a DevTools waterfall card; the particles around it turn grey and slow while the\n  page \"waits\". A phone card with a spinner.\n- **Trade-off:** three cards (Astro, Astro + island, SvelteKit), each with a JS counter rolling;\n  the particles tilt like a scale between \"light\" and \"reactive\".\n- **HTML:** header cards duplicate into a grid; one goes off-colour; the field gets noisy.\n- **Reveal:** black, then the particles converge into the lime Pipe p. The counter component types\n  in on a glass editor card.\n- **Rust:** tool name chips (Vite, esbuild, config\u2026) dissolve into particles that collapse into one\n  bright point: the binary. A terminal card runs `new \u2192 dev \u2192 check \u2192 build`.\n- **Agents:** an agent card writes code; the linter line pins in lime (`file:line:col rule \u2192 fix`);\n  the code fixes itself; the field settles into a calm grid.\n- **Close:** grid pulls back into the logo; install line; URL.\n\n**Effort:** medium-high (particle shader in fframes + UI cards).\n", "sfx": "## Sound effects (sparse, organic)\n\n| Where | Prompt |\n|---|---|\n| Hook prompt typed | \"Soft laptop keyboard typing, close, natural, short\" |\n| Card appears | \"Very soft glassy whoosh, short, airy\" |\n| \"Waiting\" on the phone | \"Faint clock ticking, intimate, quiet\" |\n| Header drift | \"Subtle soft paper slide and glitch, short\" |\n| Reveal | \"Warm soft swell into a gentle low impact, hopeful\" |\n| Linter \"Nope\" | \"Soft wooden knock, single, dry\" |\n| Zero errors | \"Gentle bright chime, single, warm\" |\n"};
+for(const k in R)document.getElementById(k).innerHTML=marked.parse(R[k]);
+</script></body></html>

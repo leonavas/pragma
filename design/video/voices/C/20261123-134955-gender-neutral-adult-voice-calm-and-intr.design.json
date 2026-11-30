@@ -1,0 +1,36 @@
+{
+  "voice_description": "Gender-neutral adult voice, calm and introspective, soft mid-low pitch, clear and slightly synthetic clarity without sounding robotic, intimate close-mic, gentle pacing, sincere, like an AI telling its own story.",
+  "model_id": "eleven_multilingual_ttv_v2",
+  "text": "I write websites. Thousands a day. Someone types build me a landing page, and I have to choose. Then I was given pragma. When I make a mistake, it tells me the file, the line, the column, the rule, and the fix. The rules aren't in a prompt I can forget. They're in the binary. For the first time, my fastest pages are also the ones that scale.",
+  "request": {
+    "voice_description": "Gender-neutral adult voice, calm and introspective, soft mid-low pitch, clear and slightly synthetic clarity without sounding robotic, intimate close-mic, gentle pacing, sincere, like an AI telling its own story.",
+    "model_id": "eleven_multilingual_ttv_v2",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "I write websites. Thousands a day. Someone types build me a landing page, and I have to choose. Then I was given pragma. When I make a mistake, it tells me the file, the line, the column, the rule, and the fix. The rules aren't in a prompt I can forget. They're in the binary. For the first time, my fastest pages are also the ones that scale.",
+    "seed": 303
+  },
+  "previews": [
+    {
+      "generated_voice_id": "ucUKRrw1EeKNMUb6DqML",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/C/20261123-134955-gender-neutral-adult-voice-calm-and-intr-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 25.941416666666665,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "Woxyxc2IQ3uFfquhCjwE",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/C/20261123-134955-gender-neutral-adult-voice-calm-and-intr-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 29.572416666666665,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "UBotYIq8VwyQpMihSjeV",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/C/20261123-134955-gender-neutral-adult-voice-calm-and-intr-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 26.33325,
+      "language": "en"
+    }
+  ]
+}

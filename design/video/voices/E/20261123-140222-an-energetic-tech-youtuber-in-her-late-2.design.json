@@ -1,0 +1,35 @@
+{
+  "voice_description": "An energetic tech YouTuber in her late 20s, reacting live to a coding challenge on screen. Quick, playful, curious, laughs lightly, real excitement when something works, natural breaths and small reactions, varied pitch. American English. Sounds like a real person talking, not a voice-over.",
+  "model_id": "eleven_ttv_v3",
+  "text": "Same prompt. Two agents. One can use whatever it wants. The other one gets pragma. Let's see what ships. Oh, look at this! The pragma agent just made a mistake. It used a CSS class that doesn't exist. And pragma check caught it. File, line, column, the rule, and the fix. Time's up. Let's look. Twelve and a half kilobytes. There it is.",
+  "request": {
+    "voice_description": "An energetic tech YouTuber in her late 20s, reacting live to a coding challenge on screen. Quick, playful, curious, laughs lightly, real excitement when something works, natural breaths and small reactions, varied pitch. American English. Sounds like a real person talking, not a voice-over.",
+    "model_id": "eleven_ttv_v3",
+    "loudness": 0.5,
+    "guidance_scale": 5.0,
+    "text": "Same prompt. Two agents. One can use whatever it wants. The other one gets pragma. Let's see what ships. Oh, look at this! The pragma agent just made a mistake. It used a CSS class that doesn't exist. And pragma check caught it. File, line, column, the rule, and the fix. Time's up. Let's look. Twelve and a half kilobytes. There it is."
+  },
+  "previews": [
+    {
+      "generated_voice_id": "C7bR5QleTWj0dVBqfuZ7",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/E/20261123-140222-an-energetic-tech-youtuber-in-her-late-2-1.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 25.967541666666666,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "Ml0vPXLVDD7NRLRnZID5",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/E/20261123-140222-an-energetic-tech-youtuber-in-her-late-2-2.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 23.721,
+      "language": "en"
+    },
+    {
+      "generated_voice_id": "gYjh0hZgDhfRDLIU8BeM",
+      "file": "/home/leonavas/projects/personal/pragma/design/video/voices/E/20261123-140222-an-energetic-tech-youtuber-in-her-late-2-3.mp3",
+      "media_type": "audio/mpeg",
+      "duration_secs": 23.956083333333332,
+      "language": "en"
+    }
+  ]
+}
