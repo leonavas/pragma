@@ -71,6 +71,7 @@ A request for `/` or `/agents` with `Accept: text/markdown` gets the markdown fi
 - [npm packages](https://pragma.leonavas.com/docs/packages.md): npm packages: when and which
 - [Performance](https://pragma.leonavas.com/docs/performance.md): performance defaults and the size report
 - [Logs](https://pragma.leonavas.com/docs/logs.md): OpenTelemetry logs
+- [Deploys: tabs opened before a deploy](https://pragma.leonavas.com/docs/deploys.md): tabs open during a deploy: reload, replay, update notice
 - [pragma CLI](https://pragma.leonavas.com/docs/cli.md): commands, self-update, upgrade, check rules, deploy
 
 ## WebMCP tools on this site

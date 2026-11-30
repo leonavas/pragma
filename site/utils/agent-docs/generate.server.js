@@ -22,6 +22,7 @@ const topics = [
   { id: 'packages', summary: 'npm packages: when and which' },
   { id: 'performance', summary: 'performance defaults and the size report' },
   { id: 'logs', summary: 'OpenTelemetry logs' },
+  { id: 'deploys', summary: 'tabs open during a deploy: reload, replay, update notice' },
   { id: 'cli', summary: 'commands, self-update, upgrade, check rules, deploy' },
 ]
 

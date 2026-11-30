@@ -186,13 +186,14 @@ Derived functions recompute only when state they read changes. Keep values from 
 | `shared` | Stores (`shared.tasks.items`, `shared.tasks.add(title)`). |
 | `data` | `load` result (`data.md`); undefined until `load` finishes. |
 | `layout` | `load` result of `routes/_layout.server.js` (`routes.md`, "Layout data"); kept across navigations, reloaded after each action. |
-| `params`, `query`, `page` | Route params, query strings, `page.loading`, `page.error`. |
+| `params`, `query`, `page` | Route params, query strings, `page.loading`, `page.error`, `page.stale` and `page.update` (`deploys.md`). |
 | `call(name, input)` | Calls a server action; throws `ActionError` (`status`, `body`) on failure (`data.md`). |
 | `stream(name, input, { signal })` | Calls a server action that streams NDJSON; `for await` each line (`data.md`). |
 | `navigate(url, { replace })` | Navigates via the router; `replace: true` replaces the history entry. |
 | `open(id)`, `close(id)`, `confirm(id)` | Controls overlays (`overlays.md`). |
 | `frame(fn)` | Runs `fn(now)` in the next animation frame with the other `frame` callbacks, then updates the DOM once; returns a cancel function ("Per-frame updates"). |
 | `log` | Emits logs (`logs.md`). |
+| `reload()` | Moves the tab to the newest deploy, page carried across (`deploys.md`). |
 
 ## Stores
 

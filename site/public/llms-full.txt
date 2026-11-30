@@ -62,6 +62,7 @@ pragma upgrade
 - [npm packages](https://pragma.leonavas.com/docs/packages.md): npm packages: when and which
 - [Performance](https://pragma.leonavas.com/docs/performance.md): performance defaults and the size report
 - [Logs](https://pragma.leonavas.com/docs/logs.md): OpenTelemetry logs
+- [Deploys: tabs opened before a deploy](https://pragma.leonavas.com/docs/deploys.md): tabs open during a deploy: reload, replay, update notice
 - [pragma CLI](https://pragma.leonavas.com/docs/cli.md): commands, self-update, upgrade, check rules, deploy
 
 ---
@@ -86,7 +87,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 - A function defines an action (`@click="add"`) or a derived value (`{$total}` in HTML, `total()` in JS).
 - `export let step = 1` declares a prop.
 - `function mount(el) { …; return cleanup }` runs after mount.
-- Import services from `'pragma'`: `import { shared, data, params, query, page, call, stream, navigate, open, close, confirm, frame, layout, log } from 'pragma'`.
+- Import services from `'pragma'`: `import { shared, data, params, query, page, call, stream, navigate, open, close, confirm, frame, layout, log, reload } from 'pragma'`.
 - `<style>` scopes to its component or page (`:global(…)` opts out only its argument).
 - `{path}` inserts escaped text in text and attribute strings (`<p>Hi {$name}</p>`, `href="/shop/{p.id}"`).
 - `:` binds a value (`:href`, `:disabled`). `.` toggles a class. `@` binds an event.
@@ -147,6 +148,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 | npm packages (install, selection) | `packages.md` |
 | Commands, `check` rules, upgrade, self-update | `cli.md` |
 | Deploy (Cloudflare Workers), secrets, bindings, domain, CI | `cli.md` (Deploy) |
+| Tabs open during a deploy, update notice (`update` in `pragma.json`), `reload` | `deploys.md` |
 
 Copy the doc example when unsure. If no doc covers a case, tell the user. Then use the simplest code that gives the requested result in all target browsers. `pragma check` is the minimum, not the goal.
 
@@ -191,6 +193,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 - `name` is required.
 - `lang` sets `<html lang>` (default `"en"`).
 - `webmcp` (default `true`) turns every `<form>` into an agent tool and enables `webmcp/*` rules (`webmcp.md`).
+- `update` (default `"popup"`): what a tab shows when a deploy leaves it unable to continue: `"popup"`, `"event"` (the app shows its own) or `"off"` (`deploys.md`).
 
 ## `.pragma/` versioning
 
@@ -336,7 +339,7 @@ Use `root.a.b` paths only. Do not use expressions, calls, indexes, or operators.
 | `layout` | `load` result of `routes/_layout.server.js`. |
 | `shared` | Stores (`shared.cart.total`). |
 | `params`, `query` | Path params and query strings. |
-| `page` | `page.loading`, `page.error`. |
+| `page` | `page.loading`, `page.error`, `page.stale`, `page.update` (`deploys.md`). |
 | `<for>` variable | Current loop item. |
 
 Compute every derived value in a script or store function (`const total = () => …`). Value positions (`{}`, `:attr`, `.class`, `:show`, `<if>`, `<for>`) call the function with no arguments.
@@ -714,13 +717,14 @@ Derived functions recompute only when state they read changes. Keep values from 
 | `shared` | Stores (`shared.tasks.items`, `shared.tasks.add(title)`). |
 | `data` | `load` result (`data.md`); undefined until `load` finishes. |
 | `layout` | `load` result of `routes/_layout.server.js` (`routes.md`, "Layout data"); kept across navigations, reloaded after each action. |
-| `params`, `query`, `page` | Route params, query strings, `page.loading`, `page.error`. |
+| `params`, `query`, `page` | Route params, query strings, `page.loading`, `page.error`, `page.stale` and `page.update` (`deploys.md`). |
 | `call(name, input)` | Calls a server action; throws `ActionError` (`status`, `body`) on failure (`data.md`). |
 | `stream(name, input, { signal })` | Calls a server action that streams NDJSON; `for await` each line (`data.md`). |
 | `navigate(url, { replace })` | Navigates via the router; `replace: true` replaces the history entry. |
 | `open(id)`, `close(id)`, `confirm(id)` | Controls overlays (`overlays.md`). |
 | `frame(fn)` | Runs `fn(now)` in the next animation frame with the other `frame` callbacks, then updates the DOM once; returns a cancel function ("Per-frame updates"). |
 | `log` | Emits logs (`logs.md`). |
+| `reload()` | Moves the tab to the newest deploy, page carried across (`deploys.md`). |
 
 ## Stores
 
@@ -1136,8 +1140,11 @@ export const actions = {
 | Value | Resolves to it | Yields it once | `data` |
 | Error (4xx/5xx) | Throws `ActionError` | Throws `ActionError` | `page.error` (`status` + body fields) |
 | Redirect | Navigates (new history entry), resolves to `undefined` | Navigates, yields nothing | Navigates, replaces the history entry |
+| A deploy removed the action, or its chunk (`deploys.md`) | Reloads into the new build and replays the event: the promise never settles | Same | Reloads into the new build |
 
 `ActionError` is an `Error` with `status` (HTTP status) and `body` (the error body the server sent, or its text). `message` is `body.message` when present.
+
+When that reload is refused (one per new build), `call` and `stream` throw `StaleError` (`code: 'stale'`) and the update notice shows. Treat it as "the app was updated", not as "no connection" (`deploys.md`).
 
 ```js
 async function book(day) {
@@ -2141,6 +2148,64 @@ async function save() {
 
 ---
 
+Source: https://pragma.leonavas.com/docs/deploys.md
+
+# Deploys: tabs opened before a deploy
+
+A tab keeps the build it opened with. After a deploy, its JS chunks no longer exist on the server
+(assets keep only the current deploy). The kernel moves the tab to the new build at moments the
+person does not notice, and carries the page across. Nothing to configure. Prod builds only.
+
+| Moment | What the tab does | Person sees |
+|---|---|---|
+| A response carries a newer build (`x-pragma-build`) | Marks itself stale (`page.stale`), keeps running its own build. `action.js` was loaded in idle, so calls still work | nothing |
+| Navigation while stale | Loads the destination as a document; stores carried across | a page change |
+| Hidden for a minute while stale, nothing in flight | Reloads with the page carried across | nothing |
+| `call()` / `stream()` fails: its chunk is gone, or the server answers `409 stale` (action or loader removed) | Undoes the handler's state writes, reloads, restores the page, replays the event | a fast page change |
+| An app's own `import()` fails (its chunk is gone, confirmed against `/_pragma/build.json`) | Reloads with the page carried across; the event replayed when the handler started the import | a fast page change |
+| Unrecoverable (reload already tried for that build, or an error after the deploy) | The update notice (`update` in `pragma.json`) | the notice |
+
+Carried across a reload: store, page and component state (a key that changed kind keeps its new
+default), changed form fields, focus and selection, scroll. The replay covers `submit`, `click`,
+`keydown` and `keyup`, within 30 s, only when the server provably ran nothing.
+
+## Update notice
+
+`pragma.json`:
+
+```json
+{ "update": "popup" }
+```
+
+| Value | Behaviour |
+|---|---|
+| `popup` (default) | pragma's own notice: "A new version is available · Reload" (`pt`, `es`, `en` from `lang`); dismissed with × or Esc, never takes focus |
+| `event` | no notice: `page.update` becomes `true` and `window` gets `pragma:update` (`detail.reload()`); the app shows its own |
+| `off` | nothing; the person reloads by hand |
+
+```html
+<if test="page.update">
+  <p role="status">New version. <button @click="reload">Reload</button></p>
+</if>
+```
+
+```js
+import { reload } from 'pragma'
+```
+
+`reload()` moves to the new build now, page carried across.
+
+## Rules for the app
+
+- Change actions and loaders additively: a removed or renamed action answers `409 stale` to old
+  tabs (they reload and replay). A changed input shape reaches the new code from old tabs.
+- Write state before the first `await` of a handler: the undo log covers the synchronous part.
+- Keep what must survive a reload in state, stores or fields: plain values (`string`, `number`,
+  `boolean`, arrays, plain objects).
+- `mount()` runs again after a reload: sockets reconnect.
+
+---
+
 Source: https://pragma.leonavas.com/docs/cli.md
 
 # `pragma` CLI
@@ -2281,6 +2346,8 @@ Wrangler prints the URL. Then check:
 - `curl -I <url>` returns 200 and `curl -I <url>/missing-page` returns 404.
 - `curl -H 'Accept: text/markdown' <url>` returns markdown when `public/index.md` exists.
 - `npx wrangler@4 tail <name>` shows the live logs (`logs.md`).
+
+Tabs opened before a deploy move to the new build by themselves (`deploys.md`). Keep actions and loaders backward compatible: a removed or renamed one answers `409 stale` to old tabs, which reload and replay.
 
 ### Secrets, variables, bindings, domain
 
