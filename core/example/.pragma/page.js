@@ -67,6 +67,13 @@ const recover = (it, force) => {
   if (it?.log) rollback(it.log)
   return swaps().then(m => m.reload(api, it, force), () => (location.reload(), true))
 }
+// The build wraps every import() of app code in this (js.rs wrap_dynamic_imports): when its chunk
+// is gone because of a deploy, the tab reloads and replays the event, and the promise never settles,
+// so the app's own catch never shows a failure.
+self.__pragmaImport = f => {
+  const it = firing
+  return f().catch(e => (failed(e) ? latest().then(b => { if (!b || b === build) throw e; stale(b); recover(it); return new Promise(noop) }) : Promise.reject(e)))
+}
 // A failed call() / stream(): true when a newer deploy caused it and the server ran nothing.
 async function skewed(e) {
   if (e?.name === 'ActionError') return e.status === 409 && e.body?.code === 'stale'
@@ -81,7 +88,8 @@ const settle = (e, it) => skewed(e).then(s => {
 })
 const calm = () => !busy && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
 // An app's own import() of a chunk the deploy removed: confirmed against build.json, it reloads.
-const lost = e => /dynamically imported module|importing a module script failed/i.test(e?.reason?.message ?? '')
+const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
+const lost = e => failed(e?.reason)
 const watchImports = () => addEventListener('unhandledrejection', e => lost(e) && latest().then(b => b && b !== build && (stale(b), recover(null))))
 let hidden = 0
 function watchHidden() {

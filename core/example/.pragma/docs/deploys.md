@@ -10,7 +10,7 @@ person does not notice, and carries the page across. Nothing to configure. Prod 
 | Navigation while stale | Loads the destination as a document; stores carried across | a page change |
 | Hidden for a minute while stale, nothing in flight | Reloads with the page carried across | nothing |
 | `call()` / `stream()` fails: its chunk is gone, or the server answers `409 stale` (action or loader removed) | Undoes the handler's state writes, reloads, restores the page, replays the event | a fast page change |
-| An app's own `import()` fails (its chunk is gone, confirmed against `/_pragma/build.json`) | Reloads with the page carried across; the event replayed when the handler started the import | a fast page change |
+| An app's own `import()` fails (its chunk is gone, confirmed against `/_pragma/build.json`) | The build wraps every `import()` of app code: the tab reloads with the page carried across and replays the event, before the app's `catch` runs (the promise never settles) | a fast page change |
 | Unrecoverable (reload already tried for that build, or an error after the deploy) | The update notice (`update` in `pragma.json`) | the notice |
 
 Carried across a reload: store, page and component state (a key that changed kind keeps its new

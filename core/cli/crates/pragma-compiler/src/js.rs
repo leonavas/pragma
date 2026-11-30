@@ -194,6 +194,41 @@ pub fn imports(src: &str) -> Vec<Import> {
     out
 }
 
+/// App code (client): each `import(…)` goes through the kernel's `__pragmaImport` (deploys.md), so a
+/// chunk a deploy removed reloads the tab and replays the event before the app's own `catch` runs.
+/// The literal `import(…)` stays inside, so the bundler still splits the chunk.
+pub fn wrap_dynamic_imports(src: &str) -> String {
+    let toks = tokens(src);
+    let mut out = String::with_capacity(src.len() + 64);
+    let mut last = 0;
+    for (i, t) in toks.iter().enumerate() {
+        let call = t.kind == Kind::Ident && text(src, t) == "import" && !(i > 0 && text(src, &toks[i - 1]) == ".") && toks.get(i + 1).is_some_and(|n| text(src, n) == "(");
+        if !call || t.start < last {
+            continue;
+        }
+        let mut depth = 0;
+        let close = toks[i + 1..].iter().find(|x| match text(src, x) {
+            "(" => {
+                depth += 1;
+                false
+            }
+            ")" => {
+                depth -= 1;
+                depth == 0
+            }
+            _ => false,
+        });
+        let Some(close) = close else { continue };
+        out.push_str(&src[last..t.start]);
+        out.push_str("(self.__pragmaImport ?? (f => f()))(() => ");
+        out.push_str(&src[t.start..close.end]);
+        out.push(')');
+        last = close.end;
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
 pub fn has_module_syntax(src: &str) -> bool {
     let toks = tokens(src);
     toks.iter().enumerate().any(|(i, t)| {

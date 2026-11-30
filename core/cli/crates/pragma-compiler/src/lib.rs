@@ -321,6 +321,7 @@ fn module_graph(
                 }
             },
         };
+        let src = if client && !path.starts_with("node_modules") && !path.starts_with(&p.framework) { js::wrap_dynamic_imports(&src) } else { src };
         let lines = html::LineIndex::new(&src);
         let mut bindings: Option<Vec<(String, pragma_jslint::Imported)>> = None;
         let mut imports = Vec::new();
