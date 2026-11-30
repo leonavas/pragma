@@ -1,5 +1,5 @@
 use crate::directive::distance;
-use crate::html::{Element, Node};
+use crate::html::{Element, Node, Pos, error_at, warning_at};
 use crate::project::{Project, rel_str};
 use pragma_diag::Diagnostic;
 use std::collections::HashSet;
@@ -60,14 +60,13 @@ impl Routes {
         }
     }
 
-    fn diag(&self, files: &[PathBuf], e: &Element, pos: crate::html::Pos, path: &str) -> Diagnostic {
+    fn diag(&self, files: &[PathBuf], e: &Element, pos: Pos, path: &str) -> Diagnostic {
         let hint = self.nearest(path).map(|r| format!("did you mean {r}? Otherwise ")).unwrap_or_default();
         let msg = format!("<{}> points to {path}, which is no route, endpoint or file in public/; {hint}fix the path or add the route", e.name);
-        let file = files[pos.file as usize].clone();
         if self.rewritten {
-            Diagnostic::warning(file, pos.line, pos.col, RULE, format!("{msg} (routes/_middleware.server.js may answer it)"))
+            warning_at(files, pos, RULE, format!("{msg} (routes/_middleware.server.js may answer it)"))
         } else {
-            Diagnostic::error(file, pos.line, pos.col, RULE, msg)
+            error_at(files, pos, RULE, msg)
         }
     }
 }
@@ -76,7 +75,7 @@ fn local_path(href: &str) -> Option<String> {
     if !href.starts_with('/') || href.starts_with("//") || href.contains('{') {
         return None;
     }
-    let path = &href[..href.find(['?', '#']).unwrap_or(href.len())];
+    let path = crate::split_query(href).0;
     if path.starts_with("/_") || path.starts_with("/assets/") {
         return None;
     }

@@ -1,7 +1,6 @@
 import { traceHeaders, checkBuild } from './trace.js'
 import { actionUrl } from './contract.js'
 
-// Server actions: loaded on the first call() / stream().
 const parse = t => { try { return JSON.parse(t) } catch { return t || null } }
 const isObject = v => v !== null && typeof v === 'object'
 const redirectOf = r => (isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string' ? r.redirect.location : null)
@@ -15,32 +14,31 @@ export class ActionError extends Error {
   }
 }
 
-const post = (url, name, input, accept, signal) => fetch(actionUrl(url, name), {
-  method: 'POST',
-  headers: { accept, 'content-type': 'application/json', ...traceHeaders() },
-  body: JSON.stringify(input ?? null),
-  signal,
-}).then(checkBuild)
-
-async function failure(res, name) {
+async function post(url, name, input, accept, signal) {
+  const res = checkBuild(await fetch(actionUrl(url, name), {
+    method: 'POST',
+    headers: { accept, 'content-type': 'application/json', ...traceHeaders() },
+    body: JSON.stringify(input ?? null),
+    signal,
+  }))
+  if (res.ok) return res
   const r = parse(await res.text().catch(() => ''))
-  return new ActionError(name, res.status, isObject(r) && 'error' in r ? r.error : r)
+  throw new ActionError(name, res.status, isObject(r) && 'error' in r ? r.error : r)
+}
+
+async function result(res, follow) {
+  const r = parse(await res.text()), to = redirectOf(r)
+  return to ? void (await follow(to)) : r
 }
 
 export async function call(url, name, input, follow) {
-  const res = await post(url, name, input, 'application/json')
-  if (!res.ok) throw await failure(res, name)
-  const r = parse(await res.text()), to = redirectOf(r)
-  if (to) return void (await follow(to))
-  return r
+  return result(await post(url, name, input, 'application/json'), follow)
 }
 
 export async function* stream(url, name, input, { signal } = {}, follow) {
   const res = await post(url, name, input, 'application/x-ndjson, application/json', signal)
-  if (!res.ok) throw await failure(res, name)
   if (!(res.headers.get('content-type') ?? '').includes('ndjson')) {
-    const r = parse(await res.text()), to = redirectOf(r)
-    if (to) return void (await follow(to))
+    const r = await result(res, follow)
     if (r != null) yield r
     return
   }

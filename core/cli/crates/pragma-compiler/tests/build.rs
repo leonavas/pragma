@@ -37,8 +37,6 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app")
 }
 
-/// A built page, then the block and self-call bodies of its entry module (`R.t`, `R.d`) and its
-/// descriptors (`R.b`), one per line.
 fn page_html(out: &Path, page: &str) -> String {
     let mut html = fs::read_to_string(out.join("client").join(page)).unwrap();
     let Some(url) = html.split("<script type=\"module\" src=\"").nth(1).and_then(|r| r.split('"').next()).filter(|u| u.starts_with("/assets/entry/")).map(str::to_string) else { return html };
@@ -55,32 +53,12 @@ fn page_html(out: &Path, page: &str) -> String {
     html
 }
 
-/// `html` with the tid of every block anchor written as `*` (`<!--p:if * state.on-->`).
-fn anchors(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(i) = rest.find("<!--p:") {
-        let (head, tail) = rest.split_at(i);
-        out.push_str(head);
-        let kind_end = tail.find(' ').unwrap_or(tail.len());
-        out.push_str(&tail[..kind_end]);
-        let after = &tail[kind_end..];
-        let id_end = after[1..].find([' ', '-']).map_or(after.len(), |k| k + 1);
-        out.push_str(" *");
-        rest = &after[id_end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The SSR ops of a route, as embedded in `server/worker.js`.
 fn ssr_ops(out: &Path, pattern: &str) -> String {
     let worker = fs::read_to_string(out.join("server/worker.js")).unwrap();
     let line = worker.lines().find(|l| l.contains(&format!("pattern: \"{pattern}\","))).unwrap_or_else(|| panic!("no route {pattern}: {worker}"));
     line.split("template: ").nth(1).and_then(|r| r.split(", shell: ").next()).unwrap().to_string()
 }
 
-/// Copies the fixture app and applies changes: `Some(content)` writes, `None` deletes.
 fn app_with(changes: &[(&str, Option<&str>)]) -> Tmp {
     let t = tmp();
     copy_dir(&fixture(), &t.0.join("app"));
@@ -292,8 +270,6 @@ fn diagnostics_are_sorted() {
     assert_eq!(d.len(), 4, "{d:#?}");
 }
 
-// One test per diagnostic.
-
 #[test]
 fn missing_layout() {
     expect(&check_with(&[("routes/_layout.html", None)]), "app/structure", "routes/_layout.html", 1);
@@ -346,7 +322,6 @@ fn same_named_route_components_are_scoped_by_folder() {
     let page = |p: &str| fs::read_to_string(out.join("client").join(p).join("index.html")).unwrap();
     let ids = |html: &str| -> Vec<String> { html.split("data-c=\"").skip(1).map(|s| s[..s.find('"').unwrap()].to_string()).collect() };
     let (one, two) = (ids(&page("one")), ids(&page("two")));
-    // lib/components stay global: the layout's <c-counter> keeps data-c="counter"
     assert!(one.contains(&"counter".to_string()) && two.contains(&"counter".to_string()), "{one:?} {two:?}");
     let badge = |ids: &[String]| ids.iter().find(|id| id.starts_with("badge-")).cloned().unwrap_or_else(|| panic!("{ids:?}"));
     let (one_badge, two_badge) = (badge(&one), badge(&two));
@@ -358,7 +333,6 @@ fn same_named_route_components_are_scoped_by_folder() {
     assert!(two_css.contains(&format!("[data-c=\"{two_badge}\"] .badge-icon {{ width: 2px; }}")), "{two_css}");
     assert!(!two_css.contains(&one_badge), "{two_css}");
     assert!(!one_css.contains("[data-c=\"badge\"]") && !two_css.contains("[data-c=badge]"));
-    // the runtime finds the component module by the same id
     let entry = fs::read_to_string(out.join("client/assets/entry/two/index.js")).unwrap();
     assert!(entry.contains("import c0 from \"/assets/routes/two/_components/badge/badge.js\"") && entry.contains(&format!("\"{two_badge}\": c0")), "{entry}");
 }
@@ -376,7 +350,6 @@ fn optional_prop_of_script_component() {
     let out = t.0.join("dev");
     build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Dev }).unwrap();
     let html = page_html(&out, "flag.html");
-    // props are live: the instance reads them (`state.flag`, default false when not passed)
     assert!(html.contains(r#""t":1,"s":"t0","p":["state","flag"]"#) && html.contains(r#"["state","clicks"]"#), "{html}");
     assert!(html.contains(r#""p":{"label":"no flag passed"}"#) && !html.contains(r#""flag":"#), "{html}");
 }
@@ -406,7 +379,6 @@ fn literal_values_in_bindings_and_props() {
 
 #[test]
 fn script_rules_report_at_the_html_line_in_one_pass() {
-    // page with an embedded script: script rules, HTML name checks and const-state in one run
     let src = "<title>X</title>\n<script>\n  import { data } from 'pragma'\n  let items = data.items\n  let count = 0\n  let doubled = count * 2\n  const picked = []\n  function pick() { picked.push(1); if (empty) return }\n  const empty = () => count === 0\n  function bump() { $count += 1 }\n</script>\n<p @click=\"pick\">{$doubled} {$picked.length} {$cuont}</p>\n";
     let d = check_with(&[("routes/shop/index.html", Some(src)), ("routes/shop/index.server.js", Some("export function load() { return { items: [] } }\n"))]);
     let at = |rule: &str| -> Vec<u32> { d.iter().filter(|x| x.rule == rule && x.file == Path::new("routes/shop/index.html")).map(|x| x.line).collect() };
@@ -416,7 +388,6 @@ fn script_rules_report_at_the_html_line_in_one_pass() {
     assert_eq!(at("js/dollar-in-script"), [10], "{d:#?}");
     assert_eq!(at("js/const-state"), [7], "{d:#?}");
     assert_eq!(at("html/unknown-name"), [12], "{d:#?}");
-    // the old API hides the names, and its `pragma` import is not reported a second time
     let old = "<title>X</title>\n<script>\n  import { data } from 'pragma'\n  export function mount(ctx) {}\n</script>\n<p>{$total}</p>\n";
     let d = check_with(&[("routes/shop/index.html", Some(old)), ("routes/shop/index.server.js", Some("export function load() { return {} }\n"))]);
     let rules: Vec<&str> = d.iter().map(|x| x.rule).collect();
@@ -970,7 +941,6 @@ fn inline_handler() {
 
 #[test]
 fn script_tag() {
-    // routes/index.js exists: a top-level <script> would be a second module
     expect(&page("<script>alert(1)</script>"), "html/duplicate-module", PAGE, 1);
     let shop = |src: &str| check_with(&[("routes/shop/index.html", Some(src))]);
     expect(&shop("<p>\n  <script>let n = 1</script>\n</p>"), "html/script", "routes/shop/index.html", 2);
@@ -981,7 +951,6 @@ fn script_tag() {
     expect(&check_with(&[("routes/_layout.html", Some("<script>let n = 1</script>\n<main data-page><slot></slot></main>"))]), "html/script", "routes/_layout.html", 1);
 }
 
-/// The `data-s` token written on the element whose opening tag contains `marker`.
 fn token_after(html: &str, marker: &str) -> String {
     let at = html.find(marker).unwrap_or_else(|| panic!("{marker} not in {html}"));
     let tag_end = at + html[at..].find('>').unwrap();
@@ -1010,7 +979,6 @@ fn script_and_style_inside_the_html() {
     assert!(meter.contains("$pragma.prop(\"step\", 1)"), "{meter}");
     let shop_css = fs::read_to_string(out.join("client/assets/css/shop/index.css")).unwrap();
     let index_css = fs::read_to_string(out.join("client/assets/css/index.css")).unwrap();
-    // styles are scoped to the markup their owner wrote (data-s token), outside any layer
     let shop_token = token_after(&html, "class=\"shop-btn\"");
     assert!(shop_css.contains("/* routes/shop/index.html */") && shop_css.contains(&format!(".shop-btn:where([data-s~=\"{shop_token}\"]) {{ padding: 1rem }}")), "{shop_css}");
     assert!(!shop_css.split("/* routes/shop/index.html */").nth(1).unwrap().contains("@layer"), "{shop_css}");
@@ -1019,14 +987,11 @@ fn script_and_style_inside_the_html() {
     let meter_token = token_after(&index_html, "class=\"meter\"");
     let meter_scope = format!(":where([data-s~=\"{meter_token}\"])");
     assert!(index_css.contains("/* lib/components/meter/meter.html */") && index_css.contains(&format!("[data-c=\"meter\"] .x, .meter{meter_scope} {{ margin: 0 }}")), "{index_css}");
-    // :global(…) opts out only what is inside it: `.meter` stays scoped (BUG-S-21)
     assert!(index_css.contains(&format!("html[data-theme=\"dark\"] .meter{meter_scope} {{ color: blue }}")), "{index_css}");
     assert!(html.contains("<main data-page=\"shop/index\" data-b=\"l3\">"), "{html}");
-    // diagnostics in an embedded script point at the .html line
     let bad = page.replace("count += 1", "count += 1\n    console.log(count)");
     let d = check_with(&[("routes/shop/index.html", Some(&bad))]);
     expect(&d, "js/console", "routes/shop/index.html", 8);
-    // a .js next to a <script> defines the module twice
     let d = check_with(&[("routes/shop/index.html", Some(page)), ("routes/shop/index.js", Some("let count = 0\n"))]);
     expect(&d, "html/duplicate-module", "routes/shop/index.html", 2);
     let d = check_with(&[("lib/components/meter/meter.html", Some(comp_html)), ("lib/components/meter/meter.css", Some(".meter {}\n")), (PAGE, Some("<c-meter></c-meter>"))]);
@@ -1043,7 +1008,6 @@ fn stores_are_reached_through_shared() {
     expect(&d, "js/legacy-api", "lib/state/cart.js", 2);
     let d = check_with(&[("utils/fmt.js", Some("import { log } from 'pragma'\nexport const format = (n) => { log.info('x'); return String(n) }\n"))]);
     expect(&d, "js/import", "utils/fmt.js", 1);
-    // a store used only by another store is loaded with it
     let t = app_with(&[
         ("lib/state/prefs.js", Some("let currency = 'BRL'\n")),
         ("lib/state/cart.js", Some("import { shared } from 'pragma'\n\nlet total = 0\nconst label = () => shared.prefs.currency + total\n")),
@@ -1118,7 +1082,6 @@ fn real_starter_is_clean() {
     let r = build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Prod }).unwrap();
     let index = page_html(&out, "index.html");
     assert!(index.contains("data-c=\"modal\"") && !index.contains("props."));
-    // no *.server.js: static-only, no server bundle (so no node in dev/serve)
     assert!(!r.has_server && !out.join("server").exists(), "server bundle without *.server.js");
 }
 
@@ -1261,7 +1224,6 @@ fn state_passed_to_script_component_prop() {
     let out = t.0.join("out");
     build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Dev }).unwrap_or_else(|d| panic!("{d:#?}"));
     let html = page_html(&out, "index.html");
-    // the caller's state goes in live as `w`; a literal as `p`
     assert!(html.contains(r#""w":[["total",["state","items","length"]]]"#), "{html}");
     assert!(html.contains(r#""p":{"total":"3"}"#), "{html}");
 }
@@ -1285,7 +1247,6 @@ fn ssr_runs_page_and_component_scripts_on_the_server() {
     assert!(ops.contains("[\"comp\",\"list\",[[\"items\",\"path\",\"data.items\"]],"), "{ops}");
     assert!(ops.contains("[\"text\",\"{state.heading}\"]") && ops.contains("[\"for\","), "{ops}");
     let worker = fs::read_to_string(out.join("server/worker.js")).unwrap();
-    // the list and the page run on the server; clocky imports an npm package, so it is imported on first use
     assert!(worker.contains("from \"./lib/components/list/list.js\"") && worker.contains("from \"./routes/isle.js\""), "{worker}");
     assert!(worker.contains("= () => import(\"./lib/components/clocky/clocky.js\")") && worker.contains("\"clocky\": m"), "{worker}");
     let isle = worker.lines().find(|l| l.contains("pattern: \"/isle\"")).unwrap();
@@ -1432,7 +1393,6 @@ fn npm_package_conflicting_names() {
     let out = t.0.join("dev");
     build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Dev }).unwrap();
     let page_js = fs::read_to_string(out.join("client/assets/routes/index.js")).unwrap();
-    // the aliased import keeps its line (the script factory opens after the last import)
     assert!(page_js.lines().nth(1).is_some_and(|l| l.starts_with("import { $1$mode as other } from '/assets/npm/clock.js'")), "{page_js}");
 }
 
@@ -1523,7 +1483,6 @@ fn npm_package_on_server_only_needs_listing() {
     expect(&d, "js/import", "routes/shop/[id].server.js", 1);
 }
 
-/// App with the real runtime in `core/`, a bare layout and `files` (independent of the fixture app).
 fn scratch(files: &[(&str, &str)]) -> Tmp {
     let t = tmp();
     let app = t.0.join("app");
@@ -2011,12 +1970,10 @@ fn nested_layouts() {
     let out = t.0.join("dev");
     build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Dev }).unwrap();
 
-    // 1 level deep: wrapped by routes/docs/_layout.html (with <p-nav> resolved relative to routes/docs)
     let docs = page_html(&out, "docs/index.html");
     assert!(docs.contains("<main data-page data-b=\"l3\"><div class=\"flex\"><nav data-c=\"nav-"), "{docs}");
     assert!(docs.contains("<h1>Overview</h1></section></div></main>"), "{docs}");
 
-    // 2 levels deep: wrapped outermost-to-innermost (docs -> api -> page) + SSR template includes both
     let api = page_html(&out, "docs/api/index.html");
     let docs_pos = api.find("<div class=\"flex\">").expect("outer nested layout");
     let api_pos = api.find("<article class=\"p-2\"><header>API</header>").expect("inner nested layout");
@@ -2026,19 +1983,15 @@ fn nested_layouts() {
     let tpl = ssr_ops(&out, "/docs/api");
     assert!(tpl.contains("API") && tpl.contains("data.title"), "SSR template should include nested layout and page ops: {tpl}");
 
-    // Sibling route is not wrapped by nested layouts
     let home = page_html(&out, "index.html");
     assert!(!home.contains("aria-label=\"Docs\"") && !home.contains("<header>API</header>"), "{home}");
 
-    // Validation: missing <slot></slot>
     let d = check_with(&[("routes/admin/_layout.html", Some("<div>no slot</div>"))]);
     expect(&d, "html/layout", "routes/admin/_layout.html", 1);
 
-    // Validation: <head> not allowed in nested layout
     let d = check_with(&[("routes/admin/_layout.html", Some("<head><title>Bad</title></head><div><slot></slot></div>"))]);
     expect(&d, "html/layout", "routes/admin/_layout.html", 1);
 
-    // Validation: <script> and <main data-page> and _layout.server.js not allowed
     let d = check_with(&[("routes/admin/_layout.html", Some("<script>let x = 1</script><div><slot></slot></div>"))]);
     expect(&d, "html/script", "routes/admin/_layout.html", 1);
     let d = check_with(&[("routes/admin/_layout.html", Some("<main data-page><slot></slot></main>"))]);
@@ -2448,4 +2401,152 @@ fn links_named_in_the_middleware_resolve() {
     assert_eq!(found.len(), 1, "{d:#?}");
     expect(&d, "html/broken-link", PAGE, 5);
     assert_eq!(found[0].severity, Severity::Warning);
+}
+
+#[test]
+fn video_autoplay_needs_muted_and_playsinline() {
+    let d = page("<video src=\"/v.mp4\" autoplay></video>\n<video src=\"/v.mp4\" autoplay muted></video>\n<video src=\"/v.mp4\" autoplay muted playsinline></video>\n<video src=\"/v.mp4\" controls></video>");
+    expect(&d, "html/video-autoplay", PAGE, 1);
+    expect(&d, "html/video-autoplay", PAGE, 2);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "html/video-autoplay").collect();
+    assert_eq!(found.len(), 2, "{d:#?}");
+    assert!(found.iter().all(|x| x.severity == Severity::Warning));
+}
+
+#[test]
+fn lcp_lazy_accepts_fetchpriority_low() {
+    let img = |extra: &str| page(&format!("<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\" loading=\"lazy\"{extra}>"));
+    let d = img(" fetchpriority=\" LOW \"");
+    assert!(!d.iter().any(|x| x.rule == "perf/lcp-lazy"), "{d:#?}");
+    expect(&img(" fetchpriority=\"high\""), "perf/lcp-lazy", PAGE, 1);
+}
+
+const HEAVY_PAGE: &str = "import { format } from '../utils/fmt.js'\nimport { shared, log } from 'pragma'\n\nlet open = false\nlet items = []\n\nasync function toggle() {\n  open = !open\n  const { heavy } = await import('../utils/heavy.js')\n  log.info(format(shared.cart.total) + heavy())\n}\n";
+
+fn js_files(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    all_files(dir, &mut files);
+    files.into_iter().filter(|f| f.extension().is_some_and(|e| e == "js")).map(|f| (f.clone(), fs::read_to_string(&f).unwrap())).collect()
+}
+
+#[test]
+fn app_import_calls_go_through_the_kernel_and_stay_split() {
+    let t = app_with(&[("routes/index.js", Some(HEAVY_PAGE)), ("utils/heavy.js", Some("export function heavy() {\n  return 'HEAVY_MARK'\n}\n"))]);
+    let app = t.0.join("app");
+    let dev = t.0.join("dev");
+    build(&BuildOptions { root: app.clone(), out_dir: dev.clone(), mode: Mode::Dev }).unwrap();
+    let route = fs::read_to_string(dev.join("client/assets/routes/index.js")).unwrap();
+    assert!(route.contains("(self.__pragmaImport ?? (f => f()))(() => import('/assets/utils/heavy.js'))"), "{route}");
+    let router = fs::read_to_string(dev.join("client/assets/core/router.js")).unwrap();
+    assert!(router.contains("import(") && !router.contains("__pragmaImport"), "framework code is not wrapped: {router}");
+
+    let out = t.0.join("dist");
+    build(&BuildOptions { root: app, out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let client = out.join("client");
+    let js = js_files(&client.join("assets"));
+    let heavy: Vec<&PathBuf> = js.iter().filter(|(_, s)| s.contains("HEAVY_MARK")).map(|(f, _)| f).collect();
+    assert_eq!(heavy.len(), 1, "{heavy:?}");
+    let name = heavy[0].file_name().unwrap().to_string_lossy().to_string();
+    let (route_file, route) = js.iter().find(|(f, _)| f.parent() == Some(&client.join("assets/routes")) && f.file_name().unwrap().to_string_lossy().starts_with("index-")).expect("route chunk");
+    assert!(route_file != heavy[0], "the imported module is its own chunk");
+    assert!(route.contains("__pragmaImport") && route.contains(&name), "{route}");
+    assert!(!fs::read_to_string(client.join("index.html")).unwrap().contains(&name), "the import() chunk is not preloaded");
+}
+
+#[test]
+fn boot_recovery_only_on_prod_pages_with_an_entry() {
+    let t = app_with(&[("routes/_layout.html", Some("<head><meta name=\"description\" content=\"x\"></head>\n<main data-page><slot></slot></main>"))]);
+    let app = t.0.join("app");
+    let out = t.0.join("dist");
+    build(&BuildOptions { root: app.clone(), out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let index = fs::read_to_string(out.join("client/index.html")).unwrap();
+    let boot = index.find("'pragma:boot'").unwrap_or_else(|| panic!("{index}"));
+    assert!(index.contains("self.__pragmaBooted") && boot < index.find("<script type=\"module\"").unwrap(), "{index}");
+    let shop = fs::read_to_string(out.join("client/shop/index.html")).unwrap();
+    assert!(!shop.contains("<script type=\"module\"") && !shop.contains("pragma:boot"), "{shop}");
+    let dev = t.0.join("dev");
+    build(&BuildOptions { root: app, out_dir: dev.clone(), mode: Mode::Dev }).unwrap();
+    assert!(!fs::read_to_string(dev.join("client/index.html")).unwrap().contains("pragma:boot"));
+}
+
+fn build_id(out: &Path) -> String {
+    let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(out.join("client/_pragma/build.json")).unwrap()).unwrap();
+    json["build"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn build_id_marks_every_prod_output() {
+    let t = tmp();
+    let out = t.0.join("dist");
+    build(&BuildOptions { root: fixture(), out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let id = build_id(&out);
+    assert_eq!(id.len(), 8);
+    let index = fs::read_to_string(out.join("client/index.html")).unwrap();
+    assert!(index.contains(&format!("<html lang=\"en\" data-build=\"{id}\">")), "{index}");
+    let manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(out.join("client/_pragma/manifest.json")).unwrap()).unwrap();
+    let routes = manifest.as_array().or_else(|| manifest["routes"].as_array()).unwrap();
+    assert!(!routes.is_empty() && routes.iter().all(|r| r["build"] == id.as_str()), "{manifest}");
+    assert!(fs::read_to_string(out.join("server/worker.js")).unwrap().contains(&format!("  build: \"{id}\",\n")));
+
+    let dev = t.0.join("dev");
+    build(&BuildOptions { root: fixture(), out_dir: dev.clone(), mode: Mode::Dev }).unwrap();
+    assert!(!dev.join("client/_pragma/build.json").exists());
+    assert!(!fs::read_to_string(dev.join("client/index.html")).unwrap().contains("data-build"));
+    assert!(!fs::read_to_string(dev.join("server/worker.js")).unwrap().contains("  build: "));
+}
+
+#[test]
+fn build_id_follows_client_code_and_the_contract_only() {
+    let t = app_with(&[]);
+    let root = t.0.join("app");
+    let n = AtomicU32::new(0);
+    let id = || {
+        let out = t.0.join(format!("out{}", n.fetch_add(1, Ordering::SeqCst)));
+        build(&BuildOptions { root: root.clone(), out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+        build_id(&out)
+    };
+    let first = id();
+    assert_eq!(id(), first, "stable across builds");
+    fs::write(root.join("utils/db.js"), "export async function find(id) {\n  return { id, name: 'Item ' + id, price: 20, url: null, heading: id, tags: [] }\n}\n").unwrap();
+    assert_eq!(id(), first, "server internals keep the id");
+    let server = fs::read_to_string(root.join("routes/shop/[id].server.js")).unwrap();
+    fs::write(root.join("routes/shop/[id].server.js"), format!("{server}\nexport const actions = {{\n  async like() {{\n    return {{ count: 1 }}\n  }},\n}}\n")).unwrap();
+    let with_action = id();
+    assert_ne!(with_action, first, "an action name is part of the contract");
+    fs::write(root.join("utils/fmt.js"), "export function format(value) {\n  return String(value)\n}\n").unwrap();
+    assert_ne!(id(), with_action, "client code changes the id");
+}
+
+#[test]
+fn routes_with_actions_load_the_action_runtime() {
+    let entry = |out: &Path, page: &str| {
+        let html = fs::read_to_string(out.join("client").join(page)).unwrap();
+        let url = html.split("<script type=\"module\" src=\"").nth(1).and_then(|r| r.split('"').next()).unwrap().to_string();
+        fs::read_to_string(out.join("client").join(url.trim_start_matches('/'))).unwrap()
+    };
+    let t = app_with(&[("routes/shop/[id].server.js", Some(SHOP_ACTIONS))]);
+    let out = t.0.join("dev");
+    build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Dev }).unwrap();
+    assert!(entry(&out, "shop/[id].html").contains("\n  actions: 1,\n"));
+    assert!(!entry(&out, "index.html").contains("actions: 1"));
+}
+
+#[test]
+fn update_notice_in_pragma_json() {
+    let t = app_with(&[("pragma.json", Some("{\n  \"name\": \"x\",\n  \"update\": \"event\"\n}\n"))]);
+    let out = t.0.join("dist");
+    build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let id = build_id(&out);
+    assert!(fs::read_to_string(out.join("client/index.html")).unwrap().contains(&format!(" data-build=\"{id}\" data-update=\"event\">")));
+    let d = check_with(&[("pragma.json", Some("{\n  \"name\": \"x\",\n  \"update\": \"toast\"\n}\n"))]);
+    expect(&d, "app/pragma-json", "pragma.json", 3);
+}
+
+#[test]
+fn page_stale_and_update_are_paths() {
+    let d = page("<p :show=\"page.stale\">New version</p>\n<p :show=\"page.update\">Update</p>\n<p :show=\"page.nope\">x</p>");
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "html/invalid-path").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    expect(&d, "html/invalid-path", PAGE, 3);
+    assert!(found[0].message.contains("page.stale and page.update"), "{}", found[0].message);
 }

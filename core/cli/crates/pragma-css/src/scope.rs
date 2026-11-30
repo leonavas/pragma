@@ -1,71 +1,43 @@
-//! Scoped `<style>` / `.css` of components and pages: each style rule applies only inside its owner.
+use crate::scan::{Item, at_name, block_end_with, compounds, items, split_top, top_level};
 
-use crate::scan::{at_name, block_end, block_end_with, compounds, find_top, split_top, top_level};
-
-/// At-rules whose block holds style rules (scoped recursively); any other block is copied as is
-/// (`@keyframes`, `@font-face`, `@property`, `@page`…).
 pub(crate) const NESTING: &[&str] = &["media", "supports", "layer", "container", "starting-style", "document"];
 
-/// The selector of the elements a page or component wrote: the build writes `data-s="<token>"` on
-/// them.
 pub fn owner_selector(token: &str) -> String {
     format!("[data-s~=\"{token}\"]")
 }
 
-/// What [`scope`] puts in a selector's own-element compound, up to the token (`OWNED` + `"s1"` +
-/// [`OWNED_END`]).
 pub const OWNED: &str = ":where([data-s~=";
 pub(crate) const OWNED_END: &str = "])";
 
-/// Pseudo-elements written with one colon (CSS 2): the scope goes before them.
 const OLD_PSEUDO_ELEMENTS: &[&str] = &[":before", ":after", ":first-line", ":first-letter"];
 
-/// Scopes every style rule of `css` to `scope` (a selector of the owner's own elements, such as
-/// `[data-s~="s1a2b3"]`): a selector that does not mention any of `spellings` gets `:where(scope)`
-/// on its subject, so it matches only elements the owner wrote, with no added specificity.
-/// `:global(…)` opts out only what is inside it (the wrapper is removed): the scope goes on the last
-/// compound that does not start with it (`:global(html.dark) .row` → `html.dark .row:where(…)`);
-/// a selector made only of `:global(…)` compounds (`:global(:root)`) is not scoped.
 pub fn scope(css: &str, scope: &str, spellings: &[String]) -> String {
     let mut out = String::with_capacity(css.len() + css.len() / 4);
-    let mut rest = css;
-    while !rest.is_empty() {
-        let ws = rest.len() - rest.trim_start().len();
-        out.push_str(&rest[..ws]);
-        rest = &rest[ws..];
-        if rest.is_empty() {
-            break;
-        }
-        let Some(open) = find_top(rest, &['{', ';']) else {
-            out.push_str(rest);
-            break;
+    for item in items(css) {
+        let (prelude, body, closed) = match item {
+            Item::Text(text) | Item::Statement(text) => {
+                out.push_str(text);
+                continue;
+            }
+            Item::Block { prelude, body, closed } => (prelude, body, closed),
         };
-        let prelude = &rest[..open];
-        if rest.as_bytes()[open] == b';' {
-            out.push_str(&rest[..=open]);
-            rest = &rest[open + 1..];
-            continue;
-        }
-        let close = block_end(rest, open);
-        let block = &rest[open + 1..close];
         if let Some(name) = at_name(prelude) {
             out.push_str(prelude);
             out.push('{');
             if NESTING.contains(&name.as_str()) {
-                out.push_str(&self::scope(block, scope, spellings));
+                out.push_str(&self::scope(body, scope, spellings));
             } else {
-                out.push_str(block);
+                out.push_str(body);
             }
         } else {
             let selectors: Vec<String> = split_top(prelude, ',').iter().map(|s| selector(s, scope, spellings)).collect();
             out.push_str(&selectors.join(","));
             out.push('{');
-            out.push_str(block);
+            out.push_str(body);
         }
-        if close < rest.len() {
+        if closed {
             out.push('}');
         }
-        rest = &rest[(close + 1).min(rest.len())..];
     }
     out
 }
@@ -84,7 +56,6 @@ fn selector(s: &str, scope: &str, spellings: &[String]) -> String {
     format!("{lead}{}{trail}", unwrap_global(&scoped))
 }
 
-/// `:global(x)` → `x`, everywhere in the selector.
 fn unwrap_global(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -99,7 +70,6 @@ fn unwrap_global(s: &str) -> String {
     out
 }
 
-/// Offset of the pseudo-element (`::x` or an old one-colon form) in a compound selector.
 fn pseudo_element(compound: &str) -> Option<usize> {
     top_level(compound).find(|&(i, c)| {
         if c != b':' {

@@ -108,8 +108,7 @@ impl App {
     }
 }
 
-/// Page script that uses each imported name. A direct store import is an error now
-/// (js/store-import), so the extra import line some tests need comes from utils/fmt.js.
+// a direct store import fails js/store-import, so cart imports become utils/fmt.js
 fn page_src(imports: &str, fields: &str) -> String {
     let imports = imports.replace("import { cart } from '../lib/state/cart.js'", "import { format } from '../utils/fmt.js'");
     let fields = fields.replace("cart.total", "format(0)");
@@ -407,6 +406,20 @@ fn dynamic_import_ships_whole_package_without_preload() {
     assert!(code.contains("LAZY_USED") && code.contains("LAZY_UNUSED") && code.contains("LAZY_DEFAULT"), "{code}");
     assert!(out.code("routes/index").contains(&url));
     assert!(out.npm_preloads("index").is_empty(), "{:?}", out.preloads("index"));
+}
+
+#[test]
+fn import_calls_are_wrapped_in_app_code_only() {
+    let app = App::new();
+    app.deps(&["later"])
+        .pkg("later", "{ \"name\": \"later\", \"version\": \"1.0.0\", \"type\": \"module\", \"main\": \"index.js\" }", &[("index.js", "export const later = () => import('./extra.js')\n"), ("extra.js", "export const extra = 'LATER_EXTRA'\n")])
+        .write(PAGE, "let open = false\nlet items = []\n\nasync function toggle() {\n  const laterModule = await import('later')\n  open = !!(await laterModule.later()).extra\n}\n");
+    app.clean();
+    for out in [app.dev(), app.prod()] {
+        assert!(out.code("routes/index").contains("__pragmaImport"));
+        let npm: String = out.npm().iter().map(|u| out.at(u)).collect();
+        assert!(npm.contains("import(") && !npm.contains("__pragmaImport"), "{npm}");
+    }
 }
 
 #[test]

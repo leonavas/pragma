@@ -9,7 +9,6 @@ fn run_with(classes: &[&str], theme: &Theme) -> Generated {
     generate(&classes, theme)
 }
 
-/// Every class the table accepts (without variants).
 fn every_class(colors: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for rule in RULES {
@@ -193,7 +192,6 @@ fn responsive_and_order() {
         css.contains("@media (width >= 64rem) and (hover: hover) {\n    .lg\\:hover\\:p-3:hover {")
     );
     assert!(css.contains(r".\32 xl\:flex { display: flex; }"));
-    // shorthand before specific; base before increasing breakpoints; dark last
     assert!(pos(".p-2 ") < pos(".px-2 "));
     assert!(pos(".px-2 ") < pos(".pt-1 "));
     assert!(pos(".pt-1 ") < pos(r".sm\:p-1"));
@@ -325,7 +323,6 @@ fn every_table_class_is_valid_and_minifies() {
     );
     let min = minify(&g.css).expect("lightningcss accepts the output");
     assert!(min.contains("@layer utilities{"));
-    // unique names: no class matches two rules ambiguously for the generator
     let unique: BTreeSet<&String> = all.iter().collect();
     assert_eq!(unique.len(), all.len(), "duplicate class in the table");
 }

@@ -1,22 +1,16 @@
-//! Drops the `data-s` tokens that no scoped selector of their owner can use, once the page is whole.
 use crate::directive::{self, Dir};
-use crate::html::{Element, Node};
+use crate::html::{Element, Node, each_element, elements};
 use pragma_css::prune::{Ancestor, Markup, OwnSelector};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub type Owned = HashMap<String, BTreeSet<OwnSelector>>;
 
 pub fn visit_scopes(nodes: &[Node], visit: &mut impl FnMut(&str)) {
-    for node in nodes {
-        if let Node::Element(el) = node {
-            if let Some(scopes) = el.value("data-s") {
-                for scope in scopes.split_ascii_whitespace() {
-                    visit(scope);
-                }
-            }
-            visit_scopes(&el.children, visit);
+    each_element(nodes, &mut |el| {
+        for scope in el.value("data-s").unwrap_or("").split_ascii_whitespace() {
+            visit(scope);
         }
-    }
+    });
 }
 
 pub fn blocks_using(bodies: &[Element], scopes: &HashSet<String>) -> Vec<String> {
@@ -35,7 +29,6 @@ pub fn blocks_using(bodies: &[Element], scopes: &HashSet<String>) -> Vec<String>
     ids
 }
 
-/// Every class an element can have: static ones and `.x` toggles.
 pub fn classes(el: &Element) -> Vec<String> {
     let mut out: Vec<String> = el.attrs.iter().filter(|a| a.name.eq_ignore_ascii_case("class")).flat_map(|a| a.value.as_deref().unwrap_or("").split_whitespace().map(str::to_string)).collect();
     out.extend(el.attrs.iter().filter_map(|a| match directive::parse(&a.name.to_ascii_lowercase()) {
@@ -54,8 +47,6 @@ pub fn markup_of(nodes: &[Node], out: &mut Markup) {
     }
 }
 
-/// Tags and classes the first paint shows: the prebuilt HTML of a page, without the content of a
-/// `<dialog>` or `[popover]` (closed until the user opens it). Block bodies are not in that HTML.
 pub fn painted_markup(nodes: &[Node], out: &mut Markup) {
     for n in nodes {
         let Node::Element(e) = n else { continue };
@@ -67,20 +58,18 @@ pub fn painted_markup(nodes: &[Node], out: &mut Markup) {
     }
 }
 
-/// An element an owner writes: its name and every class it can have, or `None` when unknown.
 pub type Written = Option<(String, Vec<String>)>;
 
-/// The root of a component body as its caller sees it, `None` when it is not a plain element.
 pub fn root_of(tree: &[Node]) -> Written {
-    let e = tree.iter().find_map(|n| if let Node::Element(e) = n { Some(e) } else { None })?;
-    let plain = !crate::directive::is_component_tag(&e.name) && !e.is("slot") && !e.is("template");
+    let e = elements(tree).next()?;
+    let plain = !directive::is_component_tag(&e.name) && !e.is("slot") && !e.is("template");
     plain.then(|| (e.name.to_ascii_lowercase(), classes(e)))
 }
 
 fn written(nodes: &[Node], root: &dyn Fn(&str) -> Written, out: &mut Vec<Written>) {
     for n in nodes {
         let Node::Element(e) = n else { continue };
-        if crate::directive::is_component_tag(&e.name) {
+        if directive::is_component_tag(&e.name) {
             if e.has("class") {
                 out.push(root(&e.name).map(|(tag, mut cls)| {
                     cls.extend(classes(e));
@@ -94,11 +83,6 @@ fn written(nodes: &[Node], root: &dyn Fn(&str) -> Written, out: &mut Vec<Written
     }
 }
 
-/// Scoped selectors of one owner whose subject matches no element the owner writes, as
-/// `(offset in css, selector, the same with its subject in :global)`. Slot content and child
-/// component markup belong to their writer, so a component selector for them never matches.
-/// `root` gives the root of a child component tag (it also belongs to a caller that gives it a
-/// `class`).
 pub fn unmatched(css: &str, tree: &[Node], root: &dyn Fn(&str) -> Written) -> Vec<(usize, String, String)> {
     let mut own = Vec::new();
     written(tree, root, &mut own);

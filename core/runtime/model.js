@@ -1,6 +1,5 @@
 import { H, B, D, S, get } from './dom.js'
 
-// data-model (record kind 7): state -> control on render, control -> state on input.
 function model(el, b, s) {
   const v = get(s, b[1]), t = el.type
   if (t === 'checkbox' || t === 'radio') {
@@ -12,7 +11,6 @@ function model(el, b, s) {
   if (!same) el.value = v ?? ''
 }
 
-// Writes through the Proxy: the write schedules the readers of that key.
 function input(e) {
   const el = e.target, p = el[D]?.m, t = el.type
   if (!p || !el[S] || (t === 'radio' && !el.checked)) return

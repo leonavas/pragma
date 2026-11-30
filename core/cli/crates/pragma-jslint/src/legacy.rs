@@ -1,14 +1,8 @@
-//! The app layout before `.pragma/`: framework files lived in `core/`. Apps in that layout still
-//! lint and build, and `pragma upgrade` moves them to `.pragma/`.
-
-/// Folder of the framework files in the old layout.
 pub const DIR: &str = "core";
 
-/// Files that only an app in the old layout has.
 pub const MARKERS: &[&str] = &["core/boot.js", "core/base.css"];
 
-/// Every file the old layout wrote in `core/` (core/runtime without test/, core/docs and base.css
-/// of every commit before the move to `.pragma/`, 3904823). Only these are removed on upgrade.
+// frozen at 3904823, the last commit before `.pragma/`: upgrade removes only these
 pub const FILES: &[&str] = &[
     "core/base.css",
     "core/boot.js",
@@ -50,11 +44,8 @@ pub const FILES: &[&str] = &[
     "core/theme.js",
 ];
 
-/// Server runtime folder of the old layout.
 pub const SERVER_DIR: [&str; 2] = ["core", "server"];
 
-/// Import prefix of the old runtime (`import { log } from '/core/log.js'`).
 pub const IMPORT_PREFIX: &str = "/core/";
 
-/// Store module of the old API (`store()` from `/core/state.js`).
 pub const STATE_MODULE: &str = "core/state.js";

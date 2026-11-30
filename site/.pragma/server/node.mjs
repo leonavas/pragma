@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ASSETS, IMMUTABLE } from '../contract.js'
-import { createLogger, minSeverity, resourceFrom, writeLine } from './log.js'
+import { createLogger, messageOf, minSeverity, resourceFrom, writeLine } from './log.js'
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -126,26 +126,26 @@ function createStatic(root) {
         if (!(await statFile(file))) return new Response('Not found', { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
       }
       const contentType = MIME[extname(file).toLowerCase()] ?? 'application/octet-stream'
+      const headers = {
+        'content-type': contentType,
+        'cache-control': rel.startsWith(ASSETS) ? IMMUTABLE : 'no-cache',
+        'x-content-type-options': 'nosniff',
+      }
       let servedFile = file
       let encoding = null
       let info = null
       let hasCompressed = false
       if (!file.endsWith('.br') && !file.endsWith('.gz')) {
         const acceptEncoding = request.headers.get('accept-encoding')
-        const brInfo = await statFile(file + '.br')
-        if (brInfo) hasCompressed = true
-        if (brInfo && acceptsEncoding(acceptEncoding, 'br')) {
-          servedFile = file + '.br'
-          encoding = 'br'
-          info = brInfo
-        } else {
-          const gzInfo = await statFile(file + '.gz')
-          if (gzInfo) hasCompressed = true
-          if (gzInfo && acceptsEncoding(acceptEncoding, 'gzip')) {
-            servedFile = file + '.gz'
-            encoding = 'gzip'
-            info = gzInfo
-          }
+        for (const [name, ext] of [['br', '.br'], ['gzip', '.gz']]) {
+          const compressed = await statFile(file + ext)
+          if (!compressed) continue
+          hasCompressed = true
+          if (!acceptsEncoding(acceptEncoding, name)) continue
+          servedFile = file + ext
+          encoding = name
+          info = compressed
+          break
         }
       }
       if (status === 200 && isMedia(contentType) && request.headers.has('range')) {
@@ -159,9 +159,7 @@ function createStatic(root) {
           return new Response(body, {
             status: 206,
             headers: {
-              'content-type': contentType,
-              'cache-control': rel.startsWith(ASSETS) ? IMMUTABLE : 'no-cache',
-              'x-content-type-options': 'nosniff',
+              ...headers,
               'accept-ranges': 'bytes',
               'content-range': `bytes ${range.start}-${range.end}/${size}`,
               'content-length': String(range.end - range.start + 1),
@@ -171,11 +169,6 @@ function createStatic(root) {
       }
       if (!info) info = await stat(file)
       const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}${encoding ? `-${encoding}` : ''}"`
-      const headers = {
-        'content-type': contentType,
-        'cache-control': rel.startsWith(ASSETS) ? IMMUTABLE : 'no-cache',
-        'x-content-type-options': 'nosniff',
-      }
       if (hasCompressed) headers.vary = 'accept-encoding'
       if (isMedia(contentType)) headers['accept-ranges'] = 'bytes'
       if (encoding) headers['content-encoding'] = encoding
@@ -298,7 +291,7 @@ export function serve(handler, { root, port = 3000, service } = {}) {
     try {
       await send(res, await handler.fetch(toRequest(req), env, ctx), req.method)
     } catch (err) {
-      log.error(err instanceof Error ? err.message : String(err), err)
+      log.error(messageOf(err), err)
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
       res.end('Internal error')
     }
@@ -309,7 +302,7 @@ export function serve(handler, { root, port = 3000, service } = {}) {
         log.info(`pragma serving at http://localhost:${server.address().port}`, { 'server.port': server.address().port })
       }),
     (err) => {
-      log.error(err instanceof Error ? err.message : String(err), err)
+      log.error(messageOf(err), err)
       process.exitCode = 1
     },
   )

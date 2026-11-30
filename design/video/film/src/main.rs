@@ -4,10 +4,9 @@ use fframes_skia_renderer::{
     vulkan::SkiaVulkanCtx,
 };
 use video::{Explainer, VideoMedia, HEIGHT, WIDTH};
-use fframes::cli::clap; // the derive below expands to `clap::...`
+use fframes::cli::clap;
 use std::process::ExitCode;
 
-/// No custom flags; the standard ones of `fframes::cli` (render, frame, strip, ...).
 #[derive(Debug, clap::Args)]
 struct VideoArgs {}
 
@@ -30,7 +29,6 @@ fn main() -> ExitCode {
         },
     )
     .args(args)
-    // Frame previews (frame, strip, onion, inspect) render with the same Skia backend.
     .backend(
         SkiaFFramesRenderer::new_vulkan(
             &gpu,
@@ -41,7 +39,6 @@ fn main() -> ExitCode {
         )
         .expect("skia renderer"),
     )
-    // `preview` opens the real-time GPU player.
     .preview(fframes_native_player::cli_preview)
     .run()
 }

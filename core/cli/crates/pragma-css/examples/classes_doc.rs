@@ -1,5 +1,3 @@
-//! Writes core/docs/classes.md with the default palette.
-
 fn main() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/classes.md");
     let doc = pragma_css::classes_doc(&pragma_css::Theme::default());

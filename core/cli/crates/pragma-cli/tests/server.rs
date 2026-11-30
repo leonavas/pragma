@@ -90,14 +90,11 @@ async fn routes_by_manifest() {
     assert_eq!((res.status, res.text()), (200, fixture("shop/[id].html")));
     let res = get(addr, "/shop/caf%C3%A9").await;
     assert_eq!((res.status, res.text()), (200, fixture("shop/[id].html")));
-    // the path is split before its segments are decoded, as in contract.js
     let res = get(addr, "/shop/a%2Fb").await;
     assert_eq!((res.status, res.text()), (200, fixture("shop/[id].html")));
-    // static beats param, even when listed later in the manifest
     assert_eq!(get(addr, "/shop/new").await.text(), fixture("shop/new.html"));
     assert_eq!(get(addr, "/shop").await.text(), fixture("shop/index.html"));
     assert_eq!(get(addr, "/shop/").await.text(), fixture("shop/index.html"));
-    // ssr without a node server: falls back to the prebuilt HTML
     assert_eq!(get(addr, "/about").await.text(), fixture("about/index.html"));
 }
 
@@ -205,7 +202,6 @@ async fn ws_connect(addr: SocketAddr) -> TcpStream {
     stream
 }
 
-/// Next text frame (unmasked, from the server) as `serde_json::Value`.
 async fn ws_message(stream: &mut TcpStream) -> serde_json::Value {
     let read = async {
         let op = stream.read_u8().await.unwrap();
@@ -236,18 +232,15 @@ async fn websocket_emits_reload_events() {
     site.send(Event::Error(errors.into()));
     assert_eq!(ws_message(&mut stream).await, serde_json::json!({ "type": "error", "data": errors }));
 
-    // a client connecting after a failed build gets the error right away
     let mut late = ws_connect(addr).await;
     assert_eq!(ws_message(&mut late).await["type"], "hello");
     assert_eq!(ws_message(&mut late).await["type"], "error");
 
-    // close frame from the client (masked, empty) gets a close frame back
     late.write_all(&[0x88, 0x80, 1, 2, 3, 4]).await.unwrap();
     let mut reply = [0u8; 2];
     late.read_exact(&mut reply).await.unwrap();
     assert_eq!(reply, [0x88, 0]);
 
-    // plain GET (old EventSource client): no stream that would hold a connection
     assert_eq!(get(addr, "/_pragma/reload").await.status, 426);
 }
 
@@ -307,7 +300,6 @@ async fn proxies_server_paths_to_node() {
     let ssr = get(addr, "/about").await;
     assert_eq!(ssr.text(), "<html><head><script type=\"module\" src=\"/_pragma/dev.js\"></script></head><body>ssr</body></html>");
     assert_eq!(get(addr, "/shop/1").await.text(), r#"{"data":"GET /shop/1 HTTP/1.1"}"#);
-    // The prebuilt HTML the router fetches is a file, even when it matches the SSR route /shop/:id.
     assert!(get(addr, "/shop/index.html").await.text().contains("<title>Shop</title>"));
 
     site.set_backend(None);
@@ -372,7 +364,6 @@ async fn serve_uses_precompressed_sidecar_files() {
     std::fs::write(root.join("assets/app.js"), &raw).unwrap();
     std::fs::write(root.join("assets/app.js.br"), &br_sidecar).unwrap();
     std::fs::write(root.join("assets/app.js.gz"), &gz_sidecar).unwrap();
-    // File without sidecars still falls back to in-memory precompression.
     std::fs::write(root.join("assets/fallback.js"), &raw).unwrap();
 
     let site = Site::new(root.to_path_buf(), Mode::Serve);
@@ -451,4 +442,46 @@ async fn middleware_sends_everything_but_assets_to_node() {
     assert_eq!(get(addr, "/missing").await.text(), r#"{"data":"GET /missing HTTP/1.1"}"#);
     assert_eq!(get(addr, "/assets/app.css").await.text(), "body{}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn serves_byte_ranges_of_media() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let video: Vec<u8> = (0..5 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(root.join("assets/clip-1a2b3c.mp4"), &video).unwrap();
+    let site = Site::new(root.to_path_buf(), Mode::Serve);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(server::serve(listener, site));
+    let range = |r: &'static str| async move { request(addr, "GET", "/assets/clip-1a2b3c.mp4", &[("range", r)]).await };
+    let size = video.len();
+
+    let first = range("bytes=0-99").await;
+    assert_eq!(first.status, 206);
+    assert_eq!(first.header("content-range"), format!("bytes 0-99/{size}"));
+    assert_eq!(first.header("accept-ranges"), "bytes");
+    assert_eq!(first.header("content-type"), "video/mp4");
+    assert_eq!(first.header("cache-control"), "public, max-age=31536000, immutable");
+    assert_eq!(first.body, video[..100]);
+
+    let open = range("bytes=100-").await;
+    assert_eq!(open.status, 206);
+    let chunk = 4 * 1024 * 1024;
+    assert_eq!(open.header("content-range"), format!("bytes 100-{}/{size}", 100 + chunk - 1));
+    assert_eq!(open.body, video[100..100 + chunk]);
+
+    let tail = range("bytes=-10").await;
+    assert_eq!(tail.status, 206);
+    assert_eq!(tail.header("content-range"), format!("bytes {}-{}/{size}", size - 10, size - 1));
+    assert_eq!(tail.body, video[size - 10..]);
+
+    let past = range("bytes=99999999-").await;
+    assert_eq!(past.status, 416);
+    assert_eq!(past.header("content-range"), format!("bytes */{size}"));
+
+    let whole = get(addr, "/assets/clip-1a2b3c.mp4").await;
+    assert_eq!(whole.status, 200);
+    assert_eq!(whole.body.len(), size);
 }

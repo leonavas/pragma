@@ -3,6 +3,7 @@ const SEVERITY = { DEBUG: 5, INFO: 9, WARN: 13, ERROR: 17 }
 const hex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
 const nonZero = (id) => /[1-9a-f]/.test(id)
 
+export const messageOf = (err) => (err instanceof Error ? err.message : String(err))
 export const newTraceId = () => hex(16)
 export const newSpanId = () => hex(8)
 const nowUnixNano = () => `${Date.now()}000000`
@@ -51,13 +52,9 @@ export function createLogger({ resource = { 'service.name': 'pragma-app' }, trac
     if (sink) sink(rec)
     else records.push(rec)
   }
-  return {
-    records,
-    debug: (msg, attrs) => emit('DEBUG', msg, attrs),
-    info: (msg, attrs) => emit('INFO', msg, attrs),
-    warn: (msg, attrs) => emit('WARN', msg, attrs),
-    error: (msg, attrs) => emit('ERROR', msg, attrs),
-  }
+  const logger = { records }
+  for (const text in SEVERITY) logger[text.toLowerCase()] = (msg, attrs) => emit(text, msg, attrs)
+  return logger
 }
 
 export const writeLine = (rec) => console.log(JSON.stringify(rec))

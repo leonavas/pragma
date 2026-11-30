@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const DEFAULT_REPO: &str = "leonavas/pragma";
+const ARCHIVE_EXT: &str = if cfg!(windows) { "zip" } else { "tar.gz" };
 
 pub fn run(requested: Option<&str>) -> Result<(), String> {
     let current = env!("CARGO_PKG_VERSION");
@@ -19,8 +20,7 @@ pub fn run(requested: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
 
-    let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let archive = format!("pragma-{target}.{ext}");
+    let archive = format!("pragma-{target}.{ARCHIVE_EXT}");
     let base = format!("https://github.com/{repo}/releases/download/{tag}");
 
     let tmp = TempDir::new()?;
@@ -34,8 +34,6 @@ pub fn run(requested: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Release targets: (`std::env::consts::OS`, `ARCH`, Rust target). release.yml and install.sh list
-/// the same targets (tests/contracts.rs).
 pub const TARGETS: &[(&str, &str, &str)] = &[
     ("linux", "x86_64", "x86_64-unknown-linux-gnu"),
     ("linux", "aarch64", "aarch64-unknown-linux-gnu"),
@@ -91,8 +89,6 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads `archive` and `SHA256SUMS.txt` from `base` into `dir`, checks the archive against its
-/// line in the sums and extracts the binary.
 fn fetch_verified(base: &str, archive: &str, dir: &Path) -> Result<PathBuf, String> {
     let archive_path = dir.join(archive);
     let sums_path = dir.join("SHA256SUMS.txt");
@@ -153,28 +149,21 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn extract(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
-    let bin = if cfg!(windows) { "pragma.exe" } else { "pragma" };
-    if cfg!(windows) {
-        let status = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &format!("Expand-Archive -Path '{}' -DestinationPath '{}' -Force", archive.display(), dir.display())])
-            .status()
-            .map_err(|e| format!("cannot run powershell to extract archive: {e}"))?;
-        if !status.success() {
-            return Err("failed to extract zip archive".into());
-        }
+    let bin = format!("pragma{}", env::consts::EXE_SUFFIX);
+    let (mut cmd, tool) = if cfg!(windows) {
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", &format!("Expand-Archive -Path '{}' -DestinationPath '{}' -Force", archive.display(), dir.display())]);
+        (cmd, "powershell to extract archive")
     } else {
-        let status = Command::new("tar")
-            .args(["-xzf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(dir)
-            .status()
-            .map_err(|e| format!("cannot run tar: {e}"))?;
-        if !status.success() {
-            return Err("failed to extract tar.gz archive".into());
-        }
+        let mut cmd = Command::new("tar");
+        cmd.arg("-xzf").arg(archive).arg("-C").arg(dir);
+        (cmd, "tar")
+    };
+    let status = cmd.status().map_err(|e| format!("cannot run {tool}: {e}"))?;
+    if !status.success() {
+        return Err(format!("failed to extract {ARCHIVE_EXT} archive"));
     }
-    let path = dir.join(bin);
+    let path = dir.join(&bin);
     if !path.is_file() {
         return Err(format!("archive did not contain {bin}"));
     }

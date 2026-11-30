@@ -2,9 +2,9 @@ use pragma_compiler::BuildReport;
 use pragma_diag::{Diagnostic, Severity};
 use serde_json::Value;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::fmt::Write;
+use std::path::Path;
 
-/// Colors for one output stream: ANSI codes only when that stream is a terminal.
 #[derive(Clone, Copy)]
 pub struct Paint {
     color: bool,
@@ -40,8 +40,8 @@ impl Paint {
     }
 }
 
-fn relative(root: &Path, file: &Path) -> PathBuf {
-    file.strip_prefix(root).map(Path::to_path_buf).unwrap_or_else(|_| file.to_path_buf())
+fn relative<'a>(root: &Path, file: &'a Path) -> &'a Path {
+    file.strip_prefix(root).unwrap_or(file)
 }
 
 pub fn print_diagnostics(root: &Path, diagnostics: &[Diagnostic]) {
@@ -53,7 +53,7 @@ pub fn print_diagnostics(root: &Path, diagnostics: &[Diagnostic]) {
         };
         let rel = relative(root, &d.file);
         eprintln!("{}:{}:{} {level} {} {}", rel.display(), d.line, d.column, paint.dim(&format!("[{}]", d.rule)), d.message);
-        let source = std::fs::read_to_string(root.join(&rel)).ok();
+        let source = std::fs::read_to_string(root.join(rel)).ok();
         if let Some(line) = source.as_deref().and_then(|s| s.lines().nth(d.line.saturating_sub(1) as usize))
             && d.line > 0
         {
@@ -85,7 +85,7 @@ pub fn diagnostics_json(root: &Path, diagnostics: &[Diagnostic]) -> String {
             })
         })
         .collect();
-    serde_json::Value::Array(items).to_string()
+    Value::Array(items).to_string()
 }
 
 const INLINE_CSS_MAX: u64 = 14 * 1024;
@@ -96,7 +96,6 @@ fn kb(bytes: u64) -> String {
 
 pub fn print_summary(report: &BuildReport) {
     let width = report.pages.iter().map(|p| p.pattern.chars().count()).max().unwrap_or(0).max(6);
-    // JS: first load (route entry + its modulepreload list); a static route loads none
     println!("{:width$}  {:>8}  {:>8}  {:>8}  {:>8}", "page", "JS raw", "JS gzip", "JS br", "CSS gzip");
     for page in &report.pages {
         let blocking = if page.critical_css_gzip_bytes != page.css_gzip_bytes {
@@ -120,8 +119,6 @@ pub fn print_summary(report: &BuildReport) {
     println!("{} page(s){server}", report.pages.len());
 }
 
-/// `pragma build --explain [route]`: per route, the construct that pulled each runtime module in and
-/// the first-load chunks with their gzip size; a route without JS is one `static (0 B)` line.
 pub fn explain(report: &BuildReport, route: Option<&str>) -> Result<String, String> {
     let pages: Vec<_> = report.pages.iter().filter(|p| route.is_none_or(|r| p.pattern == r)).collect();
     if let (Some(r), true) = (route, pages.is_empty()) {
@@ -131,14 +128,14 @@ pub fn explain(report: &BuildReport, route: Option<&str>) -> Result<String, Stri
     let mut out = String::new();
     for page in pages {
         if page.chunks.is_empty() {
-            out.push_str(&format!("{}  static (0 B)\n", page.pattern));
+            writeln!(out, "{}  static (0 B)", page.pattern).unwrap();
             continue;
         }
-        out.push_str(&format!("{}  JS {} gzip\n", page.pattern, kb(page.js_gzip_bytes)));
+        writeln!(out, "{}  JS {} gzip", page.pattern, kb(page.js_gzip_bytes)).unwrap();
         let width = page.pulls.iter().map(|p| p.module.len()).max().unwrap_or(0);
         for p in &page.pulls {
             let at = if p.line > 0 { format!("{}:{}", p.file.display(), p.line) } else { p.file.display().to_string() };
-            out.push_str(&format!("  {:width$}  ← {at}  {}\n", p.module, p.construct));
+            writeln!(out, "  {:width$}  ← {at}  {}", p.module, p.construct).unwrap();
         }
         out.push_str("  chunks\n");
         let width = page.chunks.iter().map(|c| c.url.len()).max().unwrap_or(0);
@@ -147,22 +144,22 @@ pub fn explain(report: &BuildReport, route: Option<&str>) -> Result<String, Stri
             if i == 0 {
                 contents.insert(0, "route entry".into());
             }
-            out.push_str(&format!("    {:width$}  {:>8}  {}\n", c.url, kb(c.gzip_bytes), contents.join(", ")));
+            writeln!(out, "    {:width$}  {:>8}  {}", c.url, kb(c.gzip_bytes), contents.join(", ")).unwrap();
         }
     }
     Ok(out)
 }
 
-/// OTel JSON record (one per line, as `.pragma/server/log.js` prints) to a readable line.
 pub fn format_log(line: &str, paint: Paint) -> String {
     let Ok(Value::Object(rec)) = serde_json::from_str::<Value>(line) else { return line.to_owned() };
     let Some(level) = rec.get("severityText").and_then(Value::as_str) else { return line.to_owned() };
     let body = rec.get("body").map(text).unwrap_or_default();
+    let label = format!("{level:5}");
     let painted = match level {
-        "ERROR" | "FATAL" => paint.red(&format!("{level:5}")),
-        "WARN" => paint.yellow(&format!("{level:5}")),
-        "DEBUG" | "TRACE" => paint.dim(&format!("{level:5}")),
-        _ => paint.cyan(&format!("{level:5}")),
+        "ERROR" | "FATAL" => paint.red(&label),
+        "WARN" => paint.yellow(&label),
+        "DEBUG" | "TRACE" => paint.dim(&label),
+        _ => paint.cyan(&label),
     };
     let mut out = format!("{painted} {body}");
     let mut stack = None;
@@ -187,7 +184,6 @@ pub fn format_log(line: &str, paint: Paint) -> String {
     out
 }
 
-/// Client batch (`{ resource, logs }`) when dev has no node server to receive it.
 pub fn print_client_logs(body: &[u8]) {
     let Ok(Value::Object(batch)) = serde_json::from_slice::<Value>(body) else { return };
     let resource = batch.get("resource").cloned().unwrap_or_else(|| serde_json::json!({ "service.name": "pragma-client" }));

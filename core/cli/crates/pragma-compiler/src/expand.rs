@@ -1,20 +1,14 @@
-//! Component expansion (macro, SPEC §3) and scoped validation on the expanded page.
-use crate::directive::{self, Dir, Part};
-use crate::html::{Attr, Element, Node, Pos, escape_text, is_blank};
-use crate::directive::{component_tag, is_component_tag};
+use crate::directive::{self, Dir, Part, component_tag, is_component_tag};
+use crate::html::{Attr, Element, Node, Pos, each_element, elements, error_at, escape_text, is_blank, warning_at};
 use crate::project::{Component, Page, Project, rel_str};
-use crate::validate::diag;
 use pragma_diag::Diagnostic;
 use pragma_jslint::script::ScriptInfo;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 pub struct Expanded {
-    /// Layout `<head>` merged with the page's top-level `<title>`, `<meta>` and `<link>`.
     pub head: Vec<Node>,
-    /// The layout with the page in its `<main data-page>`.
     pub body: Vec<Node>,
-    /// By `data-c` id (`Component::id`).
     pub components: BTreeMap<String, Component>,
 }
 
@@ -26,16 +20,13 @@ struct Scope<'s> {
     from: &'s Path,
     props: Option<&'s Props>,
     bound_props: HashMap<String, String>,
-    /// The owner has a script: every `$x` is `state.x` (its instance scope, props included).
     script: bool,
     slots: Option<&'s Slots>,
-    /// `data-s` token of the owner's CSS: elements written here get it, so its styles match only them.
     css: Option<String>,
 }
 
 enum Res {
     Path(String),
-    /// Prop missing (`None`), boolean (`Some(None)`) or with a value.
     Prop(Option<Option<String>>),
 }
 
@@ -49,21 +40,13 @@ fn prop_truthy(p: &Option<Option<String>>) -> bool {
 
 pub struct Expander<'p> {
     p: &'p Project,
-    pub diags: Vec<Diagnostic>,
+    diags: Vec<Diagnostic>,
     used: BTreeMap<String, Component>,
     stack: Vec<&'p Path>,
     scripts: &'p HashMap<PathBuf, ScriptInfo>,
-    /// `<if>`/`<for>` blocks open around the current point of the innermost component.
     blocks: usize,
-    /// Body of each component that renders itself, by `data-c` id (`None` while it is built).
     defs: BTreeMap<String, Option<Element>>,
-    /// Own-element selectors of each owner's scoped CSS, by `data-s` token: only elements one can
-    /// match get the token.
     owned: &'p crate::owners::Owned,
-}
-
-fn first_element(nodes: &[Node]) -> Option<&Element> {
-    nodes.iter().find_map(|n| if let Node::Element(e) = n { Some(e) } else { None })
 }
 
 fn has_runtime_directive(e: &Element) -> bool {
@@ -71,23 +54,11 @@ fn has_runtime_directive(e: &Element) -> bool {
     e.attrs.iter().any(runtime) || e.element_children().any(has_runtime_directive)
 }
 
-/// Slot content belongs to whoever wrote it: `data-slot="n"` = owner n components up.
 fn mark_slot(e: &mut Element) {
     if let Some(a) = e.attrs.iter_mut().find(|a| a.name == "data-slot") {
         a.value = Some((a.value.as_deref().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) + 1).to_string());
     } else if has_runtime_directive(e) {
         e.attrs.push(Attr { name: "data-slot".into(), value: Some("1".into()), pos: e.pos });
-    }
-}
-
-fn collect_slots(nodes: &[Node], out: &mut BTreeSet<String>) {
-    for n in nodes {
-        if let Node::Element(e) = n {
-            if e.is("slot") {
-                out.insert(e.value("name").unwrap_or("").to_string());
-            }
-            collect_slots(&e.children, out);
-        }
     }
 }
 
@@ -103,7 +74,7 @@ impl<'p> Expander<'p> {
     }
 
     fn err(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.diags.push(diag(&self.p.files, pos, rule, msg));
+        self.diags.push(error_at(&self.p.files, pos, rule, msg));
     }
 
     pub fn page(mut self, page: &Page) -> (Expanded, Vec<Diagnostic>) {
@@ -172,11 +143,9 @@ impl<'p> Expander<'p> {
             let rest = &p[2..];
             let name = rest.split('.').next().unwrap_or("");
             let tail = &rest[name.len()..];
-            // a page, or a component with a script: its instance scope (state, props, functions)
             let (Some(props), false) = (sc.props, sc.script) else {
                 return Res::Path(format!("{bang}state.{rest}"));
             };
-            // component without a script: `:x` props are the caller's paths, the rest build-time text
             if let Some(target) = sc.bound_props.get(name) {
                 return Res::Path(format!("{bang}{target}{tail}"));
             }
@@ -194,9 +163,6 @@ impl<'p> Expander<'p> {
         Res::Path(v.to_string())
     }
 
-    /// `:toolname="$x"` in a component with a script: a WebMCP tool attribute is static, so it takes
-    /// the caller's fixed text at build time (`None` inside: the caller left the prop out). `None`:
-    /// not a prop of a scripted component, or the caller bound it to a path.
     fn caller_text(&self, v: &str, sc: &Scope) -> Option<Option<Option<String>>> {
         let props = sc.props.filter(|_| sc.script)?;
         let name = v.strip_prefix("$.").filter(|n| directive::is_ident(n))?.to_ascii_lowercase();
@@ -267,8 +233,6 @@ impl<'p> Expander<'p> {
         out
     }
 
-    /// if/else-if/else chain: branches on a static prop are decided at build time; the rest becomes
-    /// the runtime chain (the first dynamic branch becomes the if).
     fn chain(&mut self, chain: &[&Element], sc: &Scope) -> Vec<Node> {
         let mut kept: Vec<Element> = Vec::new();
         for t in chain {
@@ -446,8 +410,6 @@ impl<'p> Expander<'p> {
         let mut bound_props = HashMap::new();
         let mut forward = Vec::new();
         let mut class_extra = None;
-        // a component with a script declares its props (`export let`); they reach the instance as
-        // data-prop-<name> (text) and data-with-<name> (a path in the caller's scope)
         let script = comp.module.as_ref().and_then(|m| self.scripts.get(m));
         let mut static_props: Vec<(String, String)> = Vec::new();
         for a in &e.attrs {
@@ -524,10 +486,14 @@ impl<'p> Expander<'p> {
         }
         let tree = &p.trees[comp.html as usize];
         let mut names = BTreeSet::new();
-        collect_slots(tree, &mut names);
+        each_element(tree, &mut |e| {
+            if e.is("slot") {
+                names.insert(e.value("name").unwrap_or("").to_string());
+            }
+        });
         for (k, v) in &slots {
             if !names.contains(k) && v.iter().any(|n| !is_blank(n)) {
-                let at = first_element(v).map_or(e.pos, |x| x.pos);
+                let at = elements(v).next().map_or(e.pos, |x| x.pos);
                 let what = if k.is_empty() { "children (it has no <slot>)".to_string() } else { format!("slot \"{k}\"") };
                 self.err(at, "html/component", format!("<{tag}> does not accept {what}"));
             }
@@ -540,14 +506,7 @@ impl<'p> Expander<'p> {
         let inner = Scope { from: &comp.scope, props: Some(&props), bound_props, script: comp.module.is_some(), slots: Some(&slots), css };
         let mut nodes = match root {
             Node::Element(r) if recursive => self.expand_nodes(&[Node::Element(Element { children: Vec::new(), ..r.clone() })], &inner),
-            _ => {
-                self.stack.push(&comp.dir);
-                let outer_blocks = std::mem::replace(&mut self.blocks, 0);
-                let nodes = self.expand_nodes(std::slice::from_ref(root), &inner);
-                self.blocks = outer_blocks;
-                self.stack.pop();
-                nodes
-            }
+            _ => self.expand_root(comp, root, &inner),
         };
         match self.used.get(&comp.id) {
             Some(prev) if prev.dir != comp.dir => {
@@ -590,8 +549,6 @@ impl<'p> Expander<'p> {
     }
 }
 
-/// Components that render themselves (Svelte's `<svelte:self>`): the call inside the component becomes
-/// an empty root marked `data-self`, and the runtime fills it from the page's `<template data-def>`.
 impl<'p> Expander<'p> {
     fn self_call_ok(&mut self, e: &Element, comp: &'p Component, tag: &str, slots: &Slots) -> bool {
         let fix = format!("put <{tag}> inside <if> or <for> so the recursion stops on data (e.g. <for child in $node.children key=child.id><{tag} :node=\"child\"></{tag}></for>)");
@@ -611,7 +568,15 @@ impl<'p> Expander<'p> {
         true
     }
 
-    /// Expands the component once with live props and no slot content: the body each self call clones.
+    fn expand_root(&mut self, comp: &'p Component, root: &Node, sc: &Scope) -> Vec<Node> {
+        self.stack.push(&comp.dir);
+        let outer_blocks = std::mem::replace(&mut self.blocks, 0);
+        let nodes = self.expand_nodes(std::slice::from_ref(root), sc);
+        self.blocks = outer_blocks;
+        self.stack.pop();
+        nodes
+    }
+
     fn def(&mut self, comp: &'p Component) {
         if self.defs.contains_key(&comp.id) {
             return;
@@ -622,11 +587,7 @@ impl<'p> Expander<'p> {
         let css = comp.css.as_ref().map(|_| crate::hash::css_owner("component", &comp.id));
         let inner = Scope { from: &comp.scope, props: Some(&props), bound_props: HashMap::new(), script: true, slots: Some(&slots), css };
         let reported = self.diags.len();
-        self.stack.push(&comp.dir);
-        let outer_blocks = std::mem::replace(&mut self.blocks, 0);
-        let nodes = self.expand_nodes(std::slice::from_ref(root), &inner);
-        self.blocks = outer_blocks;
-        self.stack.pop();
+        let nodes = self.expand_root(comp, root, &inner);
         self.diags.truncate(reported);
         let Some(Node::Element(mut r)) = nodes.into_iter().find(|n| matches!(n, Node::Element(_))) else { return };
         r.attrs.insert(0, Attr { name: "data-c".into(), value: Some(comp.id.clone()), pos: r.pos });
@@ -637,8 +598,6 @@ impl<'p> Expander<'p> {
 }
 
 impl Expander<'_> {
-    /// Resolves the paths of a `{}` template. Ok: the template still has runtime paths.
-    /// Err: only static props were used; the literal text (HTML-escaped when `text`).
     fn template(&self, v: &str, sc: &Scope, text: bool) -> Result<String, String> {
         let Ok(parts) = directive::template(v) else { return Ok(v.to_string()) };
         let mut dynamic = false;
@@ -665,7 +624,6 @@ impl Expander<'_> {
         }
     }
 
-    /// `toggle(task, $q)`: path arguments resolved (`state.q`, caller paths); static props become literals.
     fn event_call(&self, v: &str, sc: &Scope) -> String {
         let Ok(call) = directive::parse_call(v) else { return v.to_string() };
         directive::join_call(&call, |p| match self.resolve(p, sc) {
@@ -679,7 +637,6 @@ impl Expander<'_> {
         })
     }
 
-    /// `#interp` (`{}` beside elements): a runtime marker, or plain text when only static props are used.
     fn interp(&mut self, e: &Element, sc: &Scope) -> Node {
         let v = e.value("data-text").unwrap_or("");
         match self.template(v, sc, true) {
@@ -689,7 +646,6 @@ impl Expander<'_> {
     }
 }
 
-/// `<main data-page="<page>">`: the scope of the page's own CSS (the router copies it on navigation).
 fn name_page_main(nodes: &mut [Node], page: &str) -> bool {
     for n in nodes {
         let Node::Element(e) = n else { continue };
@@ -708,7 +664,6 @@ pub fn is_head_tag(e: &Element) -> bool {
     e.is("title") || e.is("meta") || e.is("link") || directive::is_json_ld(e)
 }
 
-/// Identity of a head tag: a page tag replaces the layout tag with the same key.
 fn head_key(e: &Element) -> Option<String> {
     let v = |n: &str| e.value(n).map(|s| s.to_ascii_lowercase());
     if e.is("title") {
@@ -749,7 +704,6 @@ fn merge_head(head: &mut Vec<Node>, own: Vec<Element>) {
     }
 }
 
-/// Marks an element as written by the owner of `token` (a component root can belong to its caller too).
 fn add_css_owner(el: &mut Element, token: &str) {
     match el.attrs.iter_mut().find(|a| a.name == "data-s") {
         Some(a) => {
@@ -770,10 +724,8 @@ fn merge_class(el: &mut Element, extra: &str) {
     }
 }
 
-/// The script of a page or component: where it is (for messages) and what it declares.
 #[derive(Clone, Copy)]
 pub struct OwnerScript<'a> {
-    /// The `.html` for an embedded `<script>`, else the `.js`.
     pub file: &'a Path,
     pub info: &'a ScriptInfo,
 }
@@ -784,10 +736,8 @@ pub struct PageCtx<'a> {
     pub params: Vec<String>,
     pub page_script: Option<OwnerScript<'a>>,
     pub page_file: &'a Path,
-    /// Components used with a script: `data-c` id -> (tag for messages, script).
     pub comp_scripts: HashMap<String, (&'a str, OwnerScript<'a>)>,
-    /// Every script by module path (stores included: `@click="shared.cart.add(…)"`).
-    pub scripts: &'a HashMap<PathBuf, pragma_jslint::script::ScriptInfo>,
+    pub scripts: &'a HashMap<PathBuf, ScriptInfo>,
 }
 
 #[derive(Clone)]
@@ -804,20 +754,18 @@ pub struct Scoped<'a> {
     pub stores: BTreeSet<String>,
     pub shared_classes: BTreeSet<String>,
     pub page_classes: BTreeSet<String>,
-    /// Owner and outer variables of each open component (for `data-slot`).
     pub outer: Vec<(Owner, Vec<String>)>,
 }
 
 impl Scoped<'_> {
     fn err(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.diags.push(diag(&self.p.files, pos, rule, msg));
+        self.diags.push(error_at(&self.p.files, pos, rule, msg));
     }
 
     pub fn run(&mut self, body: &[Node]) {
         self.walk(body, &mut Vec::new(), Owner::None, false);
     }
 
-    /// Bindings in the page's head tags are rendered by the server, so they need `ssr`.
     pub fn head(&mut self, head: &[Node]) {
         let mut told = false;
         for n in head {
@@ -834,10 +782,7 @@ impl Scoped<'_> {
                     if !directive::HEAD_ROOTS.contains(&directive::root(v)) || directive::check_path(v, false).is_err() {
                         continue;
                     }
-                    if !self.ctx.ssr && !std::mem::replace(&mut told, true) {
-                        let f = rel_str(&self.ctx.page_file.with_extension("server.js"));
-                        self.err(e.pos, "html/head", format!("JSON-LD with {{path}} is rendered by the server so crawlers see it: add export const ssr = true to {f}"));
-                    }
+                    self.needs_ssr(&mut told, e.pos, "JSON-LD with {path} is rendered by the server so crawlers see it");
                     self.path(e.pos, v, &[], &Owner::Page, true);
                 }
             }
@@ -848,13 +793,17 @@ impl Scoped<'_> {
                     if !directive::HEAD_ROOTS.contains(&directive::root(&v)) {
                         continue;
                     }
-                    if !self.ctx.ssr && !std::mem::replace(&mut told, true) {
-                        let f = rel_str(&self.ctx.page_file.with_extension("server.js"));
-                        self.err(a.pos, "html/head", format!("bound head tags are rendered by the server so crawlers see them: add export const ssr = true to {f}"));
-                    }
+                    self.needs_ssr(&mut told, a.pos, "bound head tags are rendered by the server so crawlers see them");
                     self.path(a.pos, &v, &[], &Owner::Page, true);
                 }
             }
+        }
+    }
+
+    fn needs_ssr(&mut self, told: &mut bool, pos: Pos, why: &str) {
+        if !self.ctx.ssr && !std::mem::replace(told, true) {
+            let f = rel_str(&self.ctx.page_file.with_extension("server.js"));
+            self.err(pos, "html/head", format!("{why}: add export const ssr = true to {f}"));
         }
     }
 
@@ -889,9 +838,7 @@ impl Scoped<'_> {
             if let Some((tag, script)) = self.ctx.comp_scripts.get(c) {
                 if !in_page && script.info.services.iter().any(|n| n == "data") {
                     let msg = format!("{tag} is in the layout and its script reads `data`, the data of each page: it is empty during every navigation; give it what it shows from `layout` (routes/_layout.server.js) or a store");
-                    let mut d = diag(&self.p.files, e.pos, "layout/data-in-layout", msg);
-                    d.severity = pragma_diag::Severity::Warning;
-                    self.diags.push(d);
+                    self.diags.push(warning_at(&self.p.files, e.pos, "layout/data-in-layout", msg));
                 }
                 owner = Owner::Comp(c.to_string());
             }
@@ -901,8 +848,7 @@ impl Scoped<'_> {
             let lname = a.name.to_ascii_lowercase();
             if lname == "class" {
                 if let Some(v) = &a.value {
-                    let target = if class_in_page { &mut self.page_classes } else { &mut self.shared_classes };
-                    target.extend(v.split_whitespace().map(str::to_string));
+                    self.classes(class_in_page).extend(v.split_whitespace().map(str::to_string));
                 }
                 continue;
             }
@@ -923,11 +869,7 @@ impl Scoped<'_> {
                 }
                 Dir::Show | Dir::Var(_) | Dir::If | Dir::ElseIf | Dir::Model => self.path(a.pos, v, vars, &owner, in_page),
                 Dir::Class(c) => {
-                    if class_in_page {
-                        self.page_classes.insert(c.to_string());
-                    } else {
-                        self.shared_classes.insert(c.to_string());
-                    }
+                    self.classes(class_in_page).insert(c.to_string());
                     self.path(a.pos, v, vars, &owner, in_page);
                 }
                 Dir::For => {
@@ -962,8 +904,10 @@ impl Scoped<'_> {
         }
     }
 
-    /// The script that owns `$x` and `@fn` here, and how to name it in messages. A script with errors
-    /// counts as declaring everything (its own errors are reported already).
+    fn classes(&mut self, in_page: bool) -> &mut BTreeSet<String> {
+        if in_page { &mut self.page_classes } else { &mut self.shared_classes }
+    }
+
     fn owner_script(&self, owner: &Owner) -> Option<(String, OwnerScript<'_>)> {
         match owner {
             Owner::None => None,
@@ -999,7 +943,6 @@ impl Scoped<'_> {
         }
     }
 
-    /// `@click="shared.cart.add(…)"`: `add` must be a function of the store (its own path is checked by `path`).
     fn store_function(&mut self, pos: Pos, name: &str) {
         let mut parts = name.split('.').skip(1);
         let (Some(store), Some(f)) = (parts.next(), parts.next()) else { return };
@@ -1026,7 +969,6 @@ impl Scoped<'_> {
         }
     }
 
-    /// `state.x`: `x` must be declared by the owner's script; a const it changes in place is not state.
     fn state_name(&mut self, pos: Pos, name: &str, owner: &Owner) {
         let Some((whose, script)) = self.owner_script(owner) else {
             return self.no_script(pos, &format!("${name}"), owner);

@@ -52,7 +52,6 @@ pub fn render(colors: &[String]) -> String {
 
     for (ci, cat) in CATS.iter().enumerate() {
         let _ = write!(s, "\n## {cat}\n\n");
-        // Adjacent rules with the same values collapse into one line: `{text,bg,border}-C`.
         let mut lines: Vec<(Vec<&str>, String, &str)> = Vec::new();
         for rule in RULES.iter().filter(|r| r.cat == ci) {
             let (names, values) = pattern(rule);
@@ -93,7 +92,6 @@ pub fn render(colors: &[String]) -> String {
     s
 }
 
-/// (names, value pattern); statics (empty prefix) come without names.
 fn pattern(rule: &Rule) -> (Vec<&'static str>, String) {
     let names: Vec<&'static str> = rule.names.iter().map(|(n, _)| *n).collect();
     if names == [""] {
@@ -153,7 +151,6 @@ fn alternatives(items: &[&str]) -> String {
     format!("{}{{{}}}", &first[..lcp], rest.join(","))
 }
 
-/// `white black … {neutral,primary}-{50,…,950} brand`: groups families with the same tones.
 fn compress_colors(colors: &[String]) -> String {
     let mut families: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut plain: Vec<&str> = Vec::new();
@@ -177,17 +174,14 @@ fn compress_colors(colors: &[String]) -> String {
     }
     let mut out: Vec<String> = plain.iter().map(|p| p.to_string()).collect();
     for (tones, bases) in groups {
-        let tones = if tones.len() == 1 {
-            tones[0].to_string()
-        } else {
-            format!("{{{}}}", tones.join(","))
-        };
-        let bases = if bases.len() == 1 {
-            bases[0].to_string()
-        } else {
-            format!("{{{}}}", bases.join(","))
-        };
-        out.push(format!("{bases}-{tones}"));
+        out.push(format!("{}-{}", one_of(&bases), one_of(&tones)));
     }
     out.join(" ")
+}
+
+fn one_of(items: &[&str]) -> String {
+    match items {
+        [one] => one.to_string(),
+        _ => format!("{{{}}}", items.join(",")),
+    }
 }

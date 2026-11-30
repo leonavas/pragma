@@ -1,7 +1,6 @@
-//! Static images: hashed `/assets/` URLs, intrinsic `width`/`height`, and `perf/*` warnings.
 use crate::a11y::has;
 use crate::directive::is_block;
-use crate::html::{Attr, Element, Node};
+use crate::html::{Attr, Element, Node, each_element, warning_at};
 use crate::{PublicAssets, Writer};
 use pragma_diag::Diagnostic;
 use std::fs;
@@ -112,7 +111,7 @@ fn tag_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 pub(crate) fn check(files: &[PathBuf], nodes: &[Node]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let warn = |out: &mut Vec<Diagnostic>, e: &Element, rule: &'static str, msg: &str| out.push(Diagnostic::warning(files[e.pos.file as usize].clone(), e.pos.line, e.pos.col, rule, msg));
+    let warn = |out: &mut Vec<Diagnostic>, e: &Element, rule: &'static str, msg: &str| out.push(warning_at(files, e.pos, rule, msg));
     each_element(nodes, &mut |e| {
         if e.is("img") && e.has("data-attr-src") && !(has(e, "width") && has(e, "height")) {
             warn(&mut out, e, "perf/img-dimensions", "<img :src> without width and height: the page shifts when the image loads; write width and height with the image size (or its aspect ratio, CSS sets the rendered size)");
@@ -128,15 +127,6 @@ pub(crate) fn check(files: &[PathBuf], nodes: &[Node]) -> Vec<Diagnostic> {
         warn(&mut out, img, "perf/lcp-lazy", "the first <img> of the page has loading=\"lazy\": it is often the largest paint (LCP) and lazy delays it; remove loading=\"lazy\" here and keep it on images below the fold, or add fetchpriority=\"low\" when this image is far below the fold and is not the LCP");
     }
     out
-}
-
-fn each_element(nodes: &[Node], f: &mut impl FnMut(&Element)) {
-    for n in nodes {
-        if let Node::Element(e) = n {
-            f(e);
-            each_element(&e.children, f);
-        }
-    }
 }
 
 fn find_main(nodes: &[Node]) -> Option<&Element> {

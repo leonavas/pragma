@@ -1,10 +1,5 @@
 import { H, K, L, RD, PART, DEV, ctx, outer, fail, visit, clone, of, sib, scopes, waitsForCss } from './dom.js'
 
-// Keyed <for>. Large lists render in slices: once a flush has run its budget (ctx.end), an outer
-// <for> (not one inside another <for> item) creates at least one more item and leaves the rest
-// for the next task. In a reverse-column scroller (a chat that opens at its end) the last items
-// come first. Jobs are keyed by anchor: a re-visit of the list replaces its job, a whole render
-// drops all of them.
 const END = Symbol()
 const jobs = new Map()
 let lists = 0
@@ -16,6 +11,12 @@ function scroller(el) {
     if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') return cs.flexDirection === 'column-reverse'
   }
   return false
+}
+
+const make = (t, d, id, key) => {
+  const n = clone(t, d, id)
+  n.setAttribute('data-key', key)
+  return n
 }
 
 const next = n => {
@@ -36,12 +37,7 @@ function items(t, d, s, top, id) {
   for (const [k, n] of old) if (!keep.has(k)) H.drop(n)
   const fresh = new Set(), skipped = []
   let made = 0, rest = false
-  const create = i => {
-    const n = clone(t, d, id)
-    n.setAttribute('data-key', keys[i])
-    made++
-    return n
-  }
+  const create = i => (made++, make(t, d, id, keys[i]))
   const late = () => top && made > 0 && now() > ctx.end
   const waiting = K.cssBlocks && waitsForCss(d.s)
   const end = top && old.size < keys.length && !waiting && (t[END] ??= scroller(t.parentNode))
@@ -81,7 +77,6 @@ function items(t, d, s, top, id) {
   return [ref, keys.length > 0, id]
 }
 
-// Creates the items a slice left, from where it stopped, each next to a neighbour already on the page.
 function more(job) {
   const { t, d, id, keys, sc, nodes, todo, end } = job
   outer.length = 0
@@ -92,8 +87,7 @@ function more(job) {
   try {
     while (todo.length) {
       if (made && now() > ctx.end) return false
-      const i = todo.shift(), n = clone(t, d, id)
-      n.setAttribute('data-key', keys[i])
+      const i = todo.shift(), n = make(t, d, id, keys[i])
       const near = nodes.get(keys[end ? i + 1 : i - 1])
       if (end) near ? near.before(n) : t.after(n)
       else (near ?? t).after(n)

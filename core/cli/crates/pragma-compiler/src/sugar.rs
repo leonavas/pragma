@@ -5,16 +5,13 @@ pub type SugarError = (Pos, &'static str, String);
 
 const BOUND: &[&str] = &["show", "model"];
 const OLD_BLOCK: &[&str] = &["if", "else-if", "else", "for", "key", "empty"];
-/// Content is not HTML: nothing inside is processed.
 const RAW: &[&str] = &["script", "style"];
-/// `{` is literal in text whose nearest parent element is one of these; child elements are processed.
 const LITERAL: &[&str] = &["code", "pre"];
 
 pub fn desugar(nodes: &mut Vec<Node>, errors: &mut Vec<SugarError>) {
     desugar_in(nodes, false, errors);
 }
 
-/// `literal`: `nodes` are the children of `<pre>` or `<code>`.
 fn desugar_in(nodes: &mut Vec<Node>, literal: bool, errors: &mut Vec<SugarError>) {
     if !literal {
         split_text(nodes, errors);
@@ -37,12 +34,10 @@ fn desugar_in(nodes: &mut Vec<Node>, literal: bool, errors: &mut Vec<SugarError>
     }
 }
 
-/// `{{ }}` and `${ }` are left for `html/interpolation`.
 fn foreign(text: &str) -> bool {
     text.contains("{{") || text.contains("${")
 }
 
-/// Template of a text or attribute value, with `$x` expanded; `None` without `{`.
 fn sugar_template(v: &str, pos: Pos, errors: &mut Vec<SugarError>) -> Option<Result<Vec<Part>, ()>> {
     if !directive::has_braces(v) || foreign(v) {
         return None;
@@ -71,7 +66,6 @@ fn literal_text(parts: &[Part]) -> String {
     parts.iter().map(|p| if let Part::Text(t) = p { t.as_str() } else { "" }).collect()
 }
 
-/// Element whose children are only text: `{}` makes the whole text a `data-text` template.
 fn text_template(e: &mut Element, errors: &mut Vec<SugarError>) -> bool {
     if e.is("template") || is_component_tag(&e.name) || e.children.iter().any(|n| matches!(n, Node::Element(_))) {
         return false;
@@ -89,7 +83,6 @@ fn text_template(e: &mut Element, errors: &mut Vec<SugarError>) -> bool {
     true
 }
 
-/// Text beside elements: each `{path}` becomes an internal `#interp` element (written as comments).
 fn split_text(nodes: &mut Vec<Node>, errors: &mut Vec<SugarError>) {
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes.drain(..) {
@@ -152,7 +145,6 @@ fn block_tag(e: &mut Element, errors: &mut Vec<SugarError>) -> bool {
                 let path = expand_dollar(&path.name, path.pos, errors);
                 vec![internal(var, "data-for", Some(format!("{} in {path}", var.name))), internal(key, "data-key", key.value.clone())]
             }
-            // no key: one error (`html/for-without-key`, from check), and the body still knows the variable
             [var, kw, path] if bare(var) && bare(kw) && bare(path) && kw.name == "in" => {
                 let path = expand_dollar(&path.name, path.pos, errors);
                 vec![internal(var, "data-for", Some(format!("{} in {path}", var.name)))]
@@ -244,7 +236,6 @@ fn attrs(element: &mut Element, errors: &mut Vec<SugarError>) {
     element.attrs = out;
 }
 
-/// `alt="Photo of {$name}"` → `data-attr-alt` template; `\{` alone → literal brace.
 fn attr_template(attr: &mut Attr, lname: &str, component: bool, errors: &mut Vec<SugarError>) {
     let Some(value) = attr.value.as_deref() else { return };
     match sugar_template(value, attr.pos, errors) {
@@ -263,7 +254,6 @@ fn attr_template(attr: &mut Attr, lname: &str, component: bool, errors: &mut Vec
     }
 }
 
-/// `toggle($item, 'x')` → `toggle($.item, 'x')`; invalid calls are kept for `check`.
 fn expand_call(value: &str, pos: Pos, errors: &mut Vec<SugarError>) -> String {
     match directive::parse_call(value) {
         Ok(call) => directive::join_call(&call, |p| expand_dollar(p, pos, errors)),
@@ -334,7 +324,6 @@ mod tests {
     use crate::compile::{hoist, without_ids, write_nodes};
     use crate::html::parse;
 
-    /// The HTML the build writes for `src` (before component expansion), block bodies after `|`.
     fn sugar(src: &str) -> (String, Vec<(&'static str, String)>) {
         let (mut nodes, _) = parse(src, 0);
         let mut errors = Vec::new();

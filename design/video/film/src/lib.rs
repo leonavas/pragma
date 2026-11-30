@@ -1,7 +1,3 @@
-//! pragma explainer, direction D "The Founder's Pitch" (design/video/index.html).
-//! Scenes 1–5 (hook, problem, trade-off, plain HTML doesn't scale, reveal). Particle field in SkSL
-//! (particles.sksl) + glass UI cards drawn here as SVG, timed to the narration (timeline.rs, from
-//! prod/timeline.py). Audio is mixed after the render (prod/mix_audio.py).
 use fframes::{AudioMap, Color, Duration, FFramesContext, Frame, Shader, ShaderUniforms, Svgr, Video, include_media_dir};
 
 mod timeline;
@@ -44,8 +40,6 @@ impl std::fmt::Debug for Explainer<'_> {
     }
 }
 
-// ---------- time and easing ----------
-
 fn clamp01(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }
@@ -72,7 +66,6 @@ fn ease_back(x: f32) -> f32 {
 fn lerp(a: f32, b: f32, x: f32) -> f32 {
     a + (b - a) * x
 }
-/// 0..1..0 inside [start, start+dur].
 fn bump(t: f32, start: f32, dur: f32) -> f32 {
     let p = (t - start) / dur;
     if (0.0..1.0).contains(&p) { (p * std::f32::consts::PI).sin() } else { 0.0 }
@@ -82,23 +75,18 @@ fn rnd(i: usize, salt: f32) -> f32 {
     x - x.floor()
 }
 
-/// Pop-in from `start`: (opacity, scale) with a small overshoot.
 fn pop(t: f32, start: f32, dur: f32) -> (f32, f32) {
     let p = prog(t, start, dur);
     (clamp01(p * 2.5), lerp(0.86, 1.0, ease_back(p)))
 }
-/// Entrance from `start` over 0.55 s: (opacity, offset 0..1 still to travel).
 fn appear(t: f32, start: f32) -> (f32, f32) {
     let p = prog(t, start, 0.55);
     (clamp01(p * 2.0), 1.0 - ease_expo(p))
 }
 
-// ---------- transforms ----------
-
 fn scale_at(cx: f32, cy: f32, s: f32) -> String {
     format!("translate({cx} {cy}) scale({s}) translate({} {})", -cx, -cy)
 }
-/// Gentle float for cards (y offset and a hair of rotation).
 fn bob(t: f32, seed: f32, cx: f32, cy: f32) -> String {
     let dy = 7.0 * (t * 1.05 + seed).sin();
     let rot = 0.35 * (t * 0.8 + seed * 1.7).sin();
@@ -110,8 +98,6 @@ fn shake(t: f32, start: f32, amp: f32) -> String {
     let dy = (t * 61.0).cos() * amp * 0.6 * k;
     format!("translate({dx} {dy})")
 }
-
-// ---------- primitives ----------
 
 fn group<'a>(transform: String, op: f32, child: Svgr<'a>) -> Svgr<'a> {
     if op <= 0.001 {
@@ -135,7 +121,7 @@ fn text<'a>(s: impl Into<String>, x: f32, y: f32, size: f32, font: &'a str, weig
     )
 }
 
-/// Monospace line: leading spaces become an x offset (svg text trims them).
+/// svg text trims leading spaces, so they become an x offset.
 fn code<'a>(s: &str, x: f32, y: f32, size: f32, fill: &'a str, op: f32) -> Svgr<'a> {
     let indent = s.len() - s.trim_start().len();
     text(s.trim_start().to_string(), x + indent as f32 * size * 0.7, y, size, MONO, "400", fill, "start", op)
@@ -195,7 +181,6 @@ fn blur<'a>(id: &str, std: f32, child: Svgr<'a>) -> Svgr<'a> {
     )
 }
 
-/// Ring burst: an expanding, fading ring from `start`.
 #[allow(clippy::too_many_arguments)]
 fn burst<'a>(t: f32, start: f32, cx: f32, cy: f32, r0: f32, r1: f32, color: &'a str) -> Svgr<'a> {
     let p = prog(t, start, 0.8);
@@ -205,7 +190,6 @@ fn burst<'a>(t: f32, start: f32, cx: f32, cy: f32, r0: f32, r1: f32, color: &'a 
     ring(cx, cy, lerp(r0, r1, ease_out(p)), color, lerp(6.0, 1.0, p), 0.8 * (1.0 - p))
 }
 
-/// A diagonal light sweep across a box, from `start` (0.8 s).
 #[allow(clippy::too_many_arguments)]
 fn sweep<'a>(id: &str, t: f32, start: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> Svgr<'a> {
     let p = prog(t, start, 0.8);
@@ -224,7 +208,6 @@ fn sweep<'a>(id: &str, t: f32, start: f32, x: f32, y: f32, w: f32, h: f32, r: f3
     )
 }
 
-/// Glass card: dark translucent body, thin light edge, soft shadow, optional lime glow edge.
 #[allow(clippy::too_many_arguments)]
 fn glass<'a>(id: &str, x: f32, y: f32, w: f32, h: f32, r: f32, glow: f32, title: &str, body: Svgr<'a>) -> Svgr<'a> {
     let clip = format!("clip-{id}");
@@ -270,7 +253,6 @@ fn chip<'a>(s: &str, cx: f32, cy: f32, fill: &'a str, ink: &'a str, op: f32, sc:
     group(scale_at(cx, cy, sc), op, body)
 }
 
-/// Big kinetic line of type, popping in at `start` and out at `end`.
 #[allow(clippy::too_many_arguments)]
 fn kinetic<'a>(s: &str, t: f32, start: f32, end: f32, y: f32, size: f32, fill: &'a str) -> Svgr<'a> {
     let (op, sc) = pop(t, start, 0.45);
@@ -307,7 +289,6 @@ fn spinner<'a>(cx: f32, cy: f32, r: f32, t: f32, color: &'a str, op: f32) -> Svg
     )
 }
 
-/// Horizontal meter: track + fill (0..1) with a moving shimmer on the fill.
 #[allow(clippy::too_many_arguments)]
 fn meter<'a>(id: &str, t: f32, x: f32, y: f32, w: f32, fill: f32, color: &'a str, op: f32) -> Svgr<'a> {
     if op <= 0.001 {
@@ -327,9 +308,8 @@ fn meter<'a>(id: &str, t: f32, x: f32, y: f32, w: f32, fill: f32, color: &'a str
     )
 }
 
-/// The real pragma mark (design/logo/pipe.svg): a bar and a chevron above its middle, a "p".
 fn mark<'a>(id: &str, cx: f32, cy: f32, height: f32, glow: f32) -> Svgr<'a> {
-    // pipe.svg units: bar x 8..12, y 4..28; chevron M16 8 L21 13 L16 18 (stroke 4). Bounds 8..23 x 4..28.
+    // pipe.svg bounds 8..23 x 4..28: centre (15.5, 16), height 24
     let k = height / 24.0;
     let tr = format!("translate({cx} {cy}) scale({k}) translate(-15.5 -16)");
     let shape = || {
@@ -347,8 +327,6 @@ fn mark<'a>(id: &str, cx: f32, cy: f32, height: f32, glow: f32) -> Svgr<'a> {
         </g>
     )
 }
-
-// ---------- scene 1: the hook ----------
 
 const PROMPT: &str = "Build me a website";
 
@@ -418,7 +396,6 @@ fn react_card<'a>(t: f32, dim: f32) -> Svgr<'a> {
             Some(code(s, x + 44.0, ly, 24.0, if folder { INK } else { MUTED }, if folder { 0.9 } else { 0.75 }))
         })
         .collect();
-    // the card gets heavier: it sinks a little while the tree grows
     let sink = 26.0 * ease_in_out(prog(t, REACT + 0.5, 8.0));
     let card = glass("react", x, y + sink, w, h, 22.0, 0.0, "my-app / App.jsx", lines);
     let label = text("React", x + w / 2.0, y + h + 70.0 + sink, 34.0, SANS, "600", MUTED, "middle", 1.0);
@@ -476,8 +453,6 @@ fn scene1<'a>(t: f32) -> Svgr<'a> {
     group(scale_at(960.0, 560.0, push), 1.0 - out, layer)
 }
 
-// ---------- scene 2: the problem ----------
-
 fn browser<'a>(t: f32) -> Svgr<'a> {
     let (op, off) = appear(t, SHIP - 0.35);
     if op <= 0.0 {
@@ -508,7 +483,6 @@ fn browser<'a>(t: f32) -> Svgr<'a> {
     group(tr, op * waiting, fframes::svgr!(<g>{card}{flash}{note}{burst(t, BUTTON + 0.1, x + 210.0, fy + 55.0, 30.0, 240.0, LIME)}</g>))
 }
 
-/// The framework bundle flying into the browser, with a short trail.
 fn bundle<'a>(t: f32) -> Svgr<'a> {
     let start = FRAMEWORK - 0.2;
     let p = prog(t, start, 1.0);
@@ -579,7 +553,6 @@ fn phone<'a>(t: f32) -> Svgr<'a> {
     let push = sc * (1.0 + 0.06 * prog(t, PHONE, S3 - PHONE));
     let dots_n = ((t - WAITING).max(0.0) * 2.5) as usize % 4;
     let clip_url = "url(#clip-phone)";
-    // shimmer passing over the skeleton, again and again
     let sh = ((t - PHONE) * 0.7).fract();
     let shx = lerp(x - 200.0, x + w + 100.0, sh);
     let ph = fframes::svgr!(
@@ -597,7 +570,6 @@ fn phone<'a>(t: f32) -> Svgr<'a> {
             <rect x={960.0 - 50.0} y={y + 28.0} width="100" height="26" rx="13" fill="#000000" />
         </g>
     );
-    // "Waiting" stays centred; the dots grow to its right
     let lop = prog(t, WAITING, 0.3);
     let ly = y + h + 78.0;
     let label = fframes::svgr!(
@@ -625,8 +597,6 @@ fn scene2<'a>(t: f32) -> Svgr<'a> {
     )
 }
 
-// ---------- scene 3: the best frameworks, and the trade-off ----------
-
 #[allow(clippy::too_many_arguments)]
 fn site_card<'a>(id: &str, t: f32, start: f32, x: f32, y: f32, title: &str, name: &str, js: f32, island: f32, tags: f32, tags_list: &[&str]) -> Svgr<'a> {
     let (op, sc) = pop(t, start, 0.6);
@@ -635,7 +605,6 @@ fn site_card<'a>(id: &str, t: f32, start: f32, x: f32, y: f32, title: &str, name
     }
     let (w, h) = (660.0, 560.0);
     let mut v = vec![skeleton(x + 50.0, y + 100.0, w - 100.0, 0.0)];
-    // the interactive bit + its island
     if island >= 0.0 {
         let btn = ease_out(prog(t, UNTIL + 0.2, 0.5));
         let bx = x + 50.0;
@@ -664,7 +633,6 @@ fn site_card<'a>(id: &str, t: f32, start: f32, x: f32, y: f32, title: &str, name
     group(format!("{} {}", scale_at(x + w / 2.0, y + h / 2.0, sc), bob(t, x * 0.01, x + w / 2.0, y + h / 2.0)), op, fframes::svgr!(<g>{card}{label}</g>))
 }
 
-/// React block docking into the Astro island.
 fn react_dock<'a>(t: f32, tx: f32, ty: f32) -> Svgr<'a> {
     let p = prog(t, ISLAND, 0.9);
     if p <= 0.0 {
@@ -691,7 +659,6 @@ fn seesaw<'a>(t: f32) -> Svgr<'a> {
         return Svgr::empty();
     }
     let (cx, cy) = (960.0, 700.0);
-    // swings while "picking", dips to each side on the words, levels on "both"
     let swing = 7.0 * (t * 2.6).sin() * (1.0 - prog(t, LIGHT - 0.2, 0.3));
     let pick = -9.0 * ease_in_out(prog(t, LIGHT, 0.35)) + 18.0 * ease_in_out(prog(t, REACTIVE, 0.35));
     let level = ease_in_out(prog(t, BOTH, 0.6));
@@ -700,7 +667,6 @@ fn seesaw<'a>(t: f32) -> Svgr<'a> {
     let rad = ang.to_radians();
     let (lx, ly) = (cx - half * rad.cos(), cy - half * rad.sin());
     let (rx, ry) = (cx + half * rad.cos(), cy + half * rad.sin());
-    // on "both" the two words travel to the centre
     let lxx = lerp(lx, cx - 250.0, level);
     let rxx = lerp(rx, cx + 250.0, level);
     let lyy = lerp(ly - 60.0, cy - 170.0, level);
@@ -745,8 +711,6 @@ fn scene3<'a>(t: f32) -> Svgr<'a> {
     )
 }
 
-// ---------- scene 4: plain HTML doesn't scale ----------
-
 const PAGES: [&str; 9] = ["index", "about", "pricing", "blog", "docs", "contact", "login", "careers", "faq"];
 
 fn scene4<'a>(t: f32) -> Svgr<'a> {
@@ -754,7 +718,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
         return Svgr::empty();
     }
     let mut v: Vec<Svgr> = Vec::new();
-    // the single fast file
     let (op1, sc1) = pop(t, S4 - 0.1, 0.6);
     let split = ease_in_out(prog(t, NOSCALE - 0.1, 0.8));
     let implode = ease_in(prog(t, DIFFERENT + 0.25, 1.0));
@@ -770,7 +733,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
             fframes::svgr!(<g>{card}{sweep("one", t, FASTEST + 0.1, x, y, w, h, 22.0)}{chip("fastest", x + w - 90.0, y + h - 44.0, LIME, LIME_INK, cop, csc)}</g>),
         ));
     }
-    // nine pages
     let drift = ease_in_out(prog(t, DRIFT - 0.2, 1.2));
     let agent = ease_in_out(prog(t, AGENT, 1.4));
     let sag = ease_in_out(prog(t, DRAGS, 0.8));
@@ -790,12 +752,10 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
         let py = lerp(510.0, cy, ap) - h / 2.0;
         let id = format!("pg{i}");
         let mut body = vec![skeleton(px + 26.0, py + 96.0, w - 52.0, 0.0)];
-        // the copied header, which drifts page by page
         let hp = ease_out(prog(t, NOCOMP + 0.5 + i as f32 * 0.09, 0.35));
         let dw = 1.0 - drift * 0.28 * rnd(i, 1.0);
         let hcol = if drift > 0.5 && i % 4 == 2 { WARN } else if drift > 0.5 && i % 3 == 1 { "#9aa3ad" } else { LIME };
         body.push(rect(px + 26.0, py + 70.0 + drift * 8.0 * (rnd(i, 2.0) - 0.5), (w - 52.0) * dw * hp, 14.0, 7.0, hcol, 0.85 * hp));
-        // hand-wired clicks
         let wp = prog(t, WIRE + i as f32 * 0.08, 0.3);
         body.push(code("querySelector(…).addEventListener", px + 26.0, py + h - 22.0, 13.0, WARN, wp * 0.9));
         let card = glass(&id, px, py, w, h, 16.0, 0.0, &format!("{name}.html"), all(body));
@@ -803,7 +763,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
         let jit = agent * 4.0 * (t * 40.0 + i as f32).sin();
         pages.push(group(format!("translate({jit} 0) rotate({rot} {} {}) {}", px + w / 2.0, py + h / 2.0, bob(t, i as f32, px + w / 2.0, py + h / 2.0)), clamp01(ap * 2.0), card));
         if i > 0 {
-            // copy ghost: the header flies from index.html to each page
             let gp = prog(t, NOCOMP + 0.2 + i as f32 * 0.09, 0.35);
             if gp > 0.0 && gp < 1.0 {
                 let (x0, y0) = (centers[0].0 - 164.0, centers[0].1 - 40.0);
@@ -813,7 +772,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
             }
         }
     }
-    // wires between pages (state wired by hand)
     let wires: Vec<Svgr> = (0..10)
         .map(|k| {
             let a = (k * 4) % 9;
@@ -832,7 +790,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
             path(format!("M{x1} {y1} Q{qx} {qy} {ex} {ey}"), WARN, 2.0, 0.45)
         })
         .collect();
-    // the shared files every page drags along
     let bp = ease_out(prog(t, NOBUILD + 0.2, 0.6));
     let mut drag = Vec::new();
     if bp > 0.0 && centers.len() == 9 {
@@ -855,8 +812,6 @@ fn scene4<'a>(t: f32) -> Svgr<'a> {
     all(v)
 }
 
-// ---------- scene 5: the reveal ----------
-
 const COUNTER: [&str; 14] = [
     "<script>",
     "  let count = 0",
@@ -874,7 +829,6 @@ const COUNTER: [&str; 14] = [
     "<style> output { font-weight: 600 } </style>",
 ];
 
-/// Particles flying in to form the mark at the hit.
 fn converge<'a>(t: f32, hit: f32, cx: f32, cy: f32) -> Svgr<'a> {
     let start = hit - 1.1;
     let p = prog(t, start, 1.1);
@@ -887,7 +841,7 @@ fn converge<'a>(t: f32, hit: f32, cx: f32, cy: f32) -> Svgr<'a> {
             let d = lerp(500.0, 1200.0, rnd(i, 2.0));
             let delay = rnd(i, 3.0) * 0.35;
             let q = ease_in(clamp01((p - delay) / (1.0 - delay)));
-            // target: a point on the mark (bar or chevron); mark height 300 centred on (cx, cy)
+            // points on a mark of height 300 centred on (cx, cy)
             let (tx, ty) = if i % 2 == 0 {
                 (cx - 93.75 + rnd(i, 5.0) * 50.0, cy - 150.0 + rnd(i, 6.0) * 300.0)
             } else {
@@ -912,7 +866,6 @@ fn scene5<'a>(t: f32) -> Svgr<'a> {
 
 fn scene5_body<'a>(t: f32) -> Svgr<'a> {
     let mut v: Vec<Svgr> = Vec::new();
-    // logo: centre, then up to the top-left corner when the code arrives
     let corner = ease_in_out(prog(t, COMPONENT - 0.4, 0.8));
     let (mcx, mcy) = (lerp(640.0, 90.0, corner), lerp(500.0, 92.0, corner));
     let mh = lerp(300.0, 64.0, corner);
@@ -924,18 +877,15 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
     if t >= HIT {
         v.push(group(scale_at(mcx, mcy, msc), clamp01(in_p * 3.0) * (1.0 - gone), mark("reveal", mcx, mcy, mh, glow)));
     }
-    // word: types in letter by letter next to the mark
     let word = "pragma";
     let wn = ((t - PRAGMA - 0.6) / 0.07).clamp(0.0, 6.0) as usize;
     let wsize = lerp(170.0, 44.0, corner);
     v.push(text(word[..wn].to_string(), mcx + mh * 0.42, mcy + wsize * 0.33, wsize, RETO, "400", INK, "start", 1.0 - gone));
     v.push(burst(t, HIT, 640.0, 500.0, 120.0, 900.0, LIME));
     v.push(burst(t, HIT + 0.15, 640.0, 500.0, 80.0, 600.0, INK));
-    // subtitle
     let (sop, ssc) = pop(t, SCALES - 0.1, 0.5);
     v.push(group(scale_at(960.0, 790.0, ssc), sop * (1.0 - corner), text("plain HTML, CSS and JavaScript — that scales", 960.0, 790.0, 40.0, SANS, "600", MUTED, "middle", 1.0)));
 
-    // the component, typed in
     let cards_out = ease_in(prog(t, STARTER - 0.3, 0.6));
     let (eop, eoff) = appear(t, COMPONENT);
     if eop > 0.0 && cards_out < 1.0 {
@@ -967,11 +917,9 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
         );
         v.push(group(format!("translate({} 0) {}", -120.0 * eoff, bob(t, 0.2, x + w / 2.0, y + h / 2.0)), eop * (1.0 - cards_out), fframes::svgr!(<g>{card}{notes}</g>)));
     }
-    // live preview: the page updates itself
     let (pop_, poff) = appear(t, UPDATES - 0.3);
     if pop_ > 0.0 && cards_out < 1.0 {
         let (x, y, w, h) = (1080.0, 180.0, 700.0, 380.0);
-        // the component used twice on a page: each instance keeps its own state
         let row = |label: &str, ry: f32, t0: f32, every: f32| -> Svgr<'a> {
             let clicks = ((t - t0) / every).floor().max(0.0) as i32;
             let count = if t > t0 { (clicks + 1).min(9) } else { 0 };
@@ -1003,7 +951,6 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
         let card = glass("preview", x, y, w, h, 22.0, 0.0, "routes/index.html · preview", body);
         v.push(group(format!("translate({} 0) {}", 120.0 * poff, bob(t, 1.4, x + w / 2.0, y + h / 2.0)), pop_ * (1.0 - cards_out), card));
     }
-    // build output
     let (top, toff) = appear(t, SHIPS - 0.2);
     if top > 0.0 && cards_out < 1.0 {
         let (x, y, w, h) = (1080.0, 610.0, 700.0, 350.0);
@@ -1012,7 +959,6 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
         let card = glass("term", x, y, w, h, 22.0, 0.0, "terminal", lines);
         v.push(group(format!("translate({} 0) {}", 120.0 * toff, bob(t, 2.6, x + w / 2.0, y + h / 2.0)), top * (1.0 - cards_out), card));
     }
-    // 5.0 kB on a page with a counter, then 0 on a static or server-rendered page (pragma 0.4.1, measured)
     let kp = prog(t, KB - 0.1, 1.3);
     let zp = ease_in_out(prog(t, ZERO - 0.35, 0.6));
     let kout = ease_in(prog(t, READY - 0.4, 0.5));
@@ -1043,7 +989,6 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
         v.push(burst(t, KB + 1.2, 960.0, 520.0, 150.0, 800.0, LIME));
         v.push(burst(t, ZERO + 0.3, 960.0, 520.0, 150.0, 900.0, LIME));
     }
-    // first paint = final state
     let (bop, bsc) = pop(t, READY - 0.1, 0.5);
     if bop > 0.0 {
         let (x, y, w, h) = (460.0, 170.0, 1000.0, 620.0);
@@ -1061,7 +1006,6 @@ fn scene5_body<'a>(t: f32) -> Svgr<'a> {
         let cap = chip("first paint = final state", 960.0, y + h + 70.0, LIME, LIME_INK, cop, csc);
         v.push(group(format!("{} {}", scale_at(960.0, 480.0, bsc), bob(t, 0.7, 960.0, 480.0)), bop, fframes::svgr!(<g>{card}{sweep("ready", t, PAINT, x, y, w, h, 22.0)}{cap}</g>)));
     }
-    // the flash at the hit
     v.push(rect(0.0, 0.0, W, H, 0.0, LIME, 0.28 * (1.0 - prog(t, HIT, 0.5)) * if t >= HIT { 1.0 } else { 0.0 }));
     all(v)
 }
@@ -1082,7 +1026,6 @@ impl Video for Explainer<'_> {
 
     fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
         let t = frame.seconds();
-        // grey and slow while the phone waits; jittery when every file differs; dark in the silence
         let grey = ease_in_out(prog(t, PHONE - 0.3, 1.5)) * (1.0 - prog(t, S3 - 0.6, 1.0));
         let tt = t - 0.45 * (t.min(S3) - PHONE).max(0.0) + 1.5 * prog(t, HIT, 2.0);
         let fast = ease_out(prog(t, FAST, 0.6)) * (1.0 - prog(t, S2 - 1.0, 0.8));

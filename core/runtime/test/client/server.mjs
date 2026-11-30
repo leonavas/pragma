@@ -9,6 +9,7 @@ const fixtures = join(here, 'fixtures')
 const runtime = join(here, '../..')
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css' }
 const wait = ms => new Promise(r => setTimeout(r, ms))
+const boot = readFile(join(runtime, '../cli/crates/pragma-compiler/src/lib.rs'), 'utf8').then(s => s.match(/const BOOT: &str = r#"(.*?)"#;/)[1])
 
 function send(res, status, body, type = 'application/json') {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
@@ -79,7 +80,9 @@ export function start() {
         if (!m) return send(res, 404, 'not found', 'text/plain')
         file = join(fixtures, m.route.html)
       }
-      send(res, 200, await readFile(file), mime[extname(file)] ?? 'application/octet-stream')
+      let body = await readFile(file)
+      if (extname(file) === '.html') body = body.toString().replace('<!--pragma:boot-->', await boot)
+      send(res, 200, body, mime[extname(file)] ?? 'application/octet-stream')
     } catch {
       send(res, 404, 'not found', 'text/plain')
     }

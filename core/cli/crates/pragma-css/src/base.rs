@@ -62,8 +62,6 @@ const TOKENS_ROOT: &str = r#"    --spacing: 0.25rem;
   }
 "#;
 
-// The palette does not change in dark mode (Tailwind semantics: `dark:` picks another tone); page
-// surfaces and shadow strength do.
 const TOKENS_DARK: &str = r#"  [data-theme="dark"] {
     color-scheme: dark;
     --page-bg: var(--color-neutral-950);
@@ -80,7 +78,6 @@ const TOKENS_DARK: &str = r#"  [data-theme="dark"] {
 }
 "#;
 
-/// Cross-document view transitions: a static route navigates as a normal page load (MPA).
 const VIEW_TRANSITION: &str = "@view-transition {\n  navigation: auto;\n}\n";
 
 const BASE: &str = r#"@layer base {
@@ -153,7 +150,6 @@ const BASE: &str = r#"@layer base {
 }
 "#;
 
-// No inheritance: the parent ring/shadow must not leak into children.
 const PROPERTIES: &str = r#"@property --tw-ring-color {
   syntax: "*";
   inherits: false;
@@ -237,16 +233,7 @@ fn render(filter: Option<(&HashSet<String>, &str)>) -> String {
             }
         }
     }
-    for line in TOKENS_ROOT.lines() {
-        match decl_var(line) {
-            Some((name, _)) if !keep(name) => {}
-            _ => {
-                s.push_str(line);
-                s.push('\n');
-            }
-        }
-    }
-    for line in TOKENS_DARK.lines() {
+    for line in TOKENS_ROOT.lines().chain(TOKENS_DARK.lines()) {
         match decl_var(line) {
             Some((name, _)) if !keep(name) => {}
             _ => {

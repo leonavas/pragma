@@ -1,25 +1,22 @@
 import { MAIN, KEY, sameKind } from './contract.js'
 
-// Version skew (deploys.md): the tab moves to the newest build by reloading, and carries the page
-// across: stores, page and component state, dirty form fields, focus, scroll, and the event whose
-// call the old build could not send. Loaded in idle (prod), so it is in memory before a deploy
-// removes its chunk; the new document loads its own copy to restore.
-
 const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded', REPLAY_MS = 90e3
 const FIELDS = 'input:not([type=password]):not([type=file]):not([type=hidden]), textarea, select'
 
-// Own data keys: props (getters) and functions belong to the code, not to the state.
+function field(t, k) {
+  const d = Object.getOwnPropertyDescriptor(t, k)
+  return d && 'value' in d && typeof d.value !== 'function' ? d : null
+}
+
 function plain(t) {
   const o = {}
   for (const k of Object.keys(t)) {
-    const d = Object.getOwnPropertyDescriptor(t, k)
-    if (d && 'value' in d && typeof d.value !== 'function') o[k] = d.value
+    const d = field(t, k)
+    if (d) o[k] = d.value
   }
   return o
 }
 
-// A component is found again by its name, its keyed list item and its position among the same
-// components there; an element by its id, or its descriptor (or tag and name) and position.
 function compKey(el) {
   const name = el.getAttribute('data-c'), scope = el.parentElement?.closest(`[${KEY}]`)
   let i = 0
@@ -37,9 +34,10 @@ function elKey(el) {
 }
 const find = ([sel, i]) => document.querySelectorAll(sel)[i] ?? null
 
+const checks = el => el.type === 'checkbox' || el.type === 'radio'
 const dirty = el =>
   el.localName === 'select' ? [...el.options].some(o => o.selected !== o.defaultSelected)
-  : el.type === 'checkbox' || el.type === 'radio' ? el.checked !== el.defaultChecked
+  : checks(el) ? el.checked !== el.defaultChecked
   : el.value !== el.defaultValue
 
 export function save(api, it, to = location.href) {
@@ -52,7 +50,7 @@ export function save(api, it, to = location.href) {
     s.comps = {}
     for (const o of api.mounted) if (o !== cur.o && o.el.isConnected && o.el.hasAttribute('data-c')) s.comps[compKey(o.el)] = plain(o.target)
     s.fields = []
-    for (const el of document.querySelectorAll(FIELDS)) if (dirty(el)) s.fields.push([elKey(el), el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value])
+    for (const el of document.querySelectorAll(FIELDS)) if (dirty(el)) s.fields.push([elKey(el), checks(el) ? el.checked : el.value])
     const f = document.activeElement
     if (f && f !== document.body) s.focus = [elKey(f), f.selectionStart ?? null, f.selectionEnd ?? null]
     s.scroll = [scrollX, scrollY]
@@ -62,8 +60,6 @@ export function save(api, it, to = location.href) {
   try { sessionStorage.setItem(SWAP, JSON.stringify(s)) } catch {}
 }
 
-// Reload into the newest build, once per build: if the reload lands on the same old build (a cache
-// in the way) or the session cannot record it, the notice replaces a second reload.
 export function reload(api, it, force) {
   const to = api.next
   try {
@@ -78,18 +74,15 @@ export function reload(api, it, force) {
   return true
 }
 
-// Before the first render of the new document: page.js asks `adopt` for each store, the page and
-// each component, and keeps a saved value only where the key still exists with the same kind.
 export function restore(api, snap) {
   api.adopt = (target, el, store) => {
     const saved = store ? snap.stores?.[store] : el.matches(MAIN) ? snap.page : el.hasAttribute('data-c') ? snap.comps?.[compKey(el)] : null
     if (!saved) return
     for (const k in saved) {
-      const d = Object.getOwnPropertyDescriptor(target, k)
-      if (d && 'value' in d && typeof d.value !== 'function' && sameKind(d.value, saved[k])) target[k] = saved[k]
+      const d = field(target, k)
+      if (d && sameKind(d.value, saved[k])) target[k] = saved[k]
     }
   }
-  // After the first render and the loader data: fields, focus, scroll, then the replay.
   return () => requestAnimationFrame(() => {
     api.adopt = null
     for (const [k, v] of snap.fields ?? []) {
@@ -108,8 +101,6 @@ export function restore(api, snap) {
   })
 }
 
-// Only the event whose call never reached a server that ran it (its chunk was gone, or the server
-// answered 409 before running anything), and only soon after.
 function replay(snap) {
   const r = snap.replay
   if (!r || Date.now() - snap.at > REPLAY_MS) return
@@ -121,9 +112,6 @@ function replay(snap) {
   else if (r.type === 'keydown' || r.type === 'keyup') el.dispatchEvent(new KeyboardEvent(r.type, { key: r.key, code: r.code, shiftKey, ctrlKey, altKey, metaKey, bubbles: true, cancelable: true }))
 }
 
-// What cannot be recovered: `update` in pragma.json picks who tells the person.
-// popup: pragma's own notice; event: `page.update` and a `pragma:update` event for the app's own;
-// off: nothing.
 let shown = false
 export function notice(api) {
   if (api.mode === 'off' || shown) return
@@ -133,7 +121,6 @@ export function notice(api) {
   if (api.mode === 'popup') popup(api)
 }
 
-// [say, act, busy, dismiss, kept] by the first 2 letters of `lang`.
 const TEXT = {
   pt: ['Nova versão disponível', 'Atualizar', 'Atualizando…', 'Fechar', 'Seu texto continua aqui'],
   es: ['Nueva versión disponible', 'Actualizar', 'Actualizando…', 'Cerrar', 'Tu texto sigue aquí'],
@@ -161,7 +148,6 @@ ${U} [hidden]{display:none!important}
 
 const X = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>'
 
-// Arrives (rise, fade, unblur), never takes focus; × or Esc dismiss; the click shows progress.
 function popup(api) {
   const [say, act, busy, dismiss, kept] = TEXT[document.documentElement.lang.slice(0, 2).toLowerCase()] ?? TEXT.en
   if (!document.querySelector('style[data-pragma-update-css]')) {
@@ -188,7 +174,6 @@ function popup(api) {
     go.setAttribute('aria-busy', 'true')
     go.innerHTML = `<span class="pragma-u-spin" aria-hidden="true"></span>${busy}`
     x.hidden = true
-    // The moment that could feel like an error says what pragma carries across the reload.
     text.textContent = kept
     reload(api, null, true)
   }

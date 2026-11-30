@@ -1,5 +1,3 @@
-//! Closed subset of Tailwind v4 + base CSS. Contract: core/SPEC.md §8.
-
 mod base;
 mod doc;
 pub mod prune;
@@ -28,7 +26,6 @@ pub struct Generated {
     pub unknown: Vec<String>,
 }
 
-/// Reads declared colors (`--color-<name>: …`) from a theme CSS. Uses in `var()` do not count.
 pub fn parse_theme(theme_css: &str) -> Theme {
     let css = scan::strip_comments(theme_css);
     let mut found = BTreeSet::new();
@@ -50,7 +47,6 @@ pub fn parse_theme(theme_css: &str) -> Theme {
     }
 }
 
-/// Class with an arbitrary value (`w-[37px]`): check reports it with its own rule.
 pub fn is_arbitrary(class: &str) -> bool {
     class.contains('[') || class.contains(']')
 }
@@ -59,7 +55,6 @@ pub fn is_utility(class: &str, theme: &Theme) -> bool {
     parse(class, &all_colors(theme)).is_some()
 }
 
-/// A utility that produces CSS (markers such as `group` do not).
 pub fn is_utility_with_css(class: &str, theme: &Theme) -> bool {
     matches!(parse(class, &all_colors(theme)), Some(Some(_)))
 }
@@ -98,7 +93,6 @@ pub fn classes_doc(theme: &Theme) -> String {
     doc::render(&all_colors(theme))
 }
 
-/// Vendor-prefixed properties without a useful standard version, allowed by `css/vendor-prefix`.
 const PREFIX_ONLY: &[&str] = &[
     "-webkit-line-clamp",
     "-webkit-box-orient",
@@ -111,9 +105,6 @@ const PREFIX_ONLY: &[&str] = &[
     "-webkit-text-fill-color",
 ];
 
-/// Hand-written vendor-prefixed declarations (`-webkit-backdrop-filter: …`) that have a standard
-/// property: (byte offset, prefixed name, standard name). The build adds the prefixes the baseline
-/// needs, and a hand-written prefix next to the standard one can replace it when minified.
 pub fn vendor_prefixes(src: &str) -> Vec<(usize, String, String)> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -138,8 +129,6 @@ pub fn vendor_prefixes(src: &str) -> Vec<(usize, String, String)> {
     out
 }
 
-/// Fixed browser baseline: the build adds the vendor prefixes these browsers need (for example
-/// `-webkit-backdrop-filter` for Safari 16.4) and compiles nothing else down.
 fn targets() -> lightningcss::targets::Targets {
     use lightningcss::targets::{Browsers, Features, Targets};
     let v = |major: u32, minor: u32| Some((major << 16) | (minor << 8));
@@ -174,7 +163,6 @@ pub fn minify(css: &str) -> Result<String, String> {
     Ok(out.code)
 }
 
-/// Default palette (section 16) followed by new theme colors, in alphabetical order.
 fn all_colors(theme: &Theme) -> Vec<String> {
     let mut colors: Vec<String> = BASE_COLORS.iter().map(|c| c.to_string()).collect();
     for (name, _) in PALETTE {
@@ -201,7 +189,6 @@ fn valid_color_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Output order: dark, breakpoint, pseudo-variants, table rule, name, value, opacity.
 type Key = (bool, usize, u8, usize, usize, usize, usize);
 
 struct Util {
@@ -212,7 +199,6 @@ struct Util {
     decls: String,
 }
 
-/// `None` = unknown; `Some(None)` = known without CSS (markers).
 fn parse(class: &str, colors: &[String]) -> Option<Option<Util>> {
     let mut parts: Vec<&str> = class.split(':').collect();
     let util = parts.pop()?;
@@ -253,7 +239,6 @@ fn parse(class: &str, colors: &[String]) -> Option<Option<Util>> {
     if bp > 0 {
         media.push(format!("(width >= {})", BREAKPOINTS[bp - 1].1));
     }
-    // As in Tailwind v4: hover only on devices with real hover (no sticky hover on touch).
     if pseudos.iter().any(|pseudo| pseudo.contains(":hover")) {
         media.push("(hover: hover)".to_string());
     }
@@ -382,7 +367,6 @@ fn color_value(name: &str, opacity: Option<usize>) -> Option<String> {
     })
 }
 
-/// Escapes a class name for a CSS selector (`md:p-0.5` → `md\:p-0\.5`, `2xl:` → `\32 xl\:`).
 fn escape(class: &str) -> String {
     let mut out = String::with_capacity(class.len() + 4);
     for (i, c) in class.chars().enumerate() {
@@ -403,20 +387,15 @@ fn render(utils: &[Util]) -> String {
         return String::new();
     }
     let mut out = String::from("@layer utilities {\n");
-    let mut i = 0;
-    while i < utils.len() {
-        let media = &utils[i].media;
-        let mut j = i;
-        while j < utils.len() && utils[j].media == *media {
-            j += 1;
-        }
+    for group in utils.chunk_by(|a, b| a.media == b.media) {
+        let media = &group[0].media;
         let indent = if media.is_empty() {
             "  "
         } else {
             let _ = writeln!(out, "  @media {} {{", media.join(" and "));
             "    "
         };
-        for u in &utils[i..j] {
+        for u in group {
             let _ = write!(out, "{indent}{} {{", u.selector);
             for d in u.decls.split(';') {
                 let (prop, val) = d.split_once(':').unwrap_or((d, ""));
@@ -427,7 +406,6 @@ fn render(utils: &[Util]) -> String {
         if !media.is_empty() {
             out.push_str("  }\n");
         }
-        i = j;
     }
     out.push_str("}\n");
     out

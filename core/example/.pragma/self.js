@@ -1,6 +1,5 @@
 import { H, D, ctx, def, fail, waitsForCss } from './dom.js'
 
-// A component inside itself arrives with an empty root; its body is in the route's `d` table.
 const SELF_DEPTH = 64
 
 export default function install() {

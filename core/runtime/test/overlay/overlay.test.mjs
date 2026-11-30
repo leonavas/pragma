@@ -13,7 +13,7 @@ for (const name of ['chromium', 'firefox']) {
     before(async () => {
       server = await serve()
       base = `http://127.0.0.1:${server.address().port}`
-      // Classic scrollbar (headless hides it) to measure the scroll lock layout shift.
+      // headless hides scrollbars; the scroll lock shift needs them
       browser = await pw[name].launch(name == 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {})
     })
     after(async () => {

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 mod embedded {
@@ -10,7 +11,6 @@ pub struct Created {
     pub non_empty: bool,
 }
 
-/// Creates the app in `dir`; keeps existing files when `dir` is not empty.
 pub fn create(dir: &Path) -> Result<Created, String> {
     let mut non_empty = false;
     if dir.exists() {
@@ -22,30 +22,20 @@ pub fn create(dir: &Path) -> Result<Created, String> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "app".into());
     let (mut written, mut skipped) = (0, 0);
-    for (rel, bytes) in embedded::STARTER {
-        let target = dir.join(rel);
+    let starter = embedded::STARTER.iter().map(|(rel, bytes)| (rel.to_string(), *bytes));
+    for (rel, content) in starter.chain(core_files()) {
+        let target = dir.join(&rel);
         if target.exists() {
             skipped += 1;
             continue;
         }
-        let content = if *rel == "pragma.json" { rename(bytes, &name) } else { bytes.to_vec() };
+        let content: Cow<[u8]> = if rel == "pragma.json" { rename(content, &name).into() } else { content.into() };
         write(&target, &content)?;
-        written += 1;
-    }
-    let core = core_files();
-    for (rel, content) in &core {
-        let target = dir.join(rel);
-        if target.exists() {
-            skipped += 1;
-            continue;
-        }
-        write(&target, content)?;
         written += 1;
     }
     Ok(Created { written, skipped, non_empty })
 }
 
-/// Everything this binary writes under `.pragma/`: (path relative to the app, content).
 pub fn core_files() -> Vec<(String, &'static [u8])> {
     let runtime = embedded::RUNTIME.iter().map(|(rel, bytes)| (format!(".pragma/{rel}"), *bytes));
     let docs = embedded::DOCS.iter().map(|(rel, bytes)| (format!(".pragma/docs/{rel}"), *bytes));
@@ -62,7 +52,6 @@ pub(crate) fn write(path: &Path, content: &[u8]) -> Result<(), String> {
     std::fs::write(path, content).map_err(fail)
 }
 
-/// Replaces only the "name" value, keeping the starter pragma.json formatting.
 fn rename(json: &[u8], name: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(json);
     let Some(key) = text.find("\"name\"") else { return json.to_vec() };

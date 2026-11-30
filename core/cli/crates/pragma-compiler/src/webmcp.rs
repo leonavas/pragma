@@ -1,5 +1,5 @@
 use crate::a11y::{collect_labels, has};
-use crate::html::{Element, Node, Pos};
+use crate::html::{Element, Node, Pos, each_element, error_at, warning_at};
 use crate::directive::is_component_tag;
 use pragma_diag::Diagnostic;
 use std::collections::HashSet;
@@ -17,29 +17,23 @@ pub fn is_tool_attr(name: &str) -> bool {
 pub fn disabled(files: &[PathBuf], trees: &[Vec<Node>]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for tree in trees {
-        disabled_nodes(files, tree, &mut out);
-    }
-    out
-}
-
-fn disabled_nodes(files: &[PathBuf], nodes: &[Node], out: &mut Vec<Diagnostic>) {
-    for n in nodes {
-        let Node::Element(e) = n else { continue };
-        if !is_component_tag(&e.name) {
+        each_element(tree, &mut |e| {
+            if is_component_tag(&e.name) {
+                return;
+            }
             for a in &e.attrs {
                 let lname = a.name.to_ascii_lowercase();
                 let bound = lname.strip_prefix("data-attr-");
                 let Some(attr) = TOOL_ATTRS.iter().copied().find(|t| bound.unwrap_or(&lname) == *t) else { continue };
-                // a component passing on its caller's prop (`:toolparamdescription="$toolparamdescription"`)
                 if bound.is_some() && a.value.as_deref().is_some_and(|v| v.starts_with("$.")) {
                     continue;
                 }
                 let msg = format!("{attr} needs WebMCP, which is off: set \"webmcp\": true in pragma.json, or remove {attr}");
-                out.push(Diagnostic::error(files[a.pos.file as usize].clone(), a.pos.line, a.pos.col, "webmcp/disabled", msg));
+                out.push(error_at(files, a.pos, "webmcp/disabled", msg));
             }
-        }
-        disabled_nodes(files, &e.children, out);
+        });
     }
+    out
 }
 
 fn written(attr: &str) -> String {
@@ -85,11 +79,11 @@ struct Tools<'a> {
 
 impl Tools<'_> {
     fn error(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.out.push(Diagnostic::error(self.files[pos.file as usize].clone(), pos.line, pos.col, rule, msg));
+        self.out.push(error_at(self.files, pos, rule, msg));
     }
 
     fn warn(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.out.push(Diagnostic::warning(self.files[pos.file as usize].clone(), pos.line, pos.col, rule, msg));
+        self.out.push(warning_at(self.files, pos, rule, msg));
     }
 
     fn nodes(&mut self, nodes: &[Node], tool: bool, in_label: bool) {
@@ -124,7 +118,6 @@ impl Tools<'_> {
             let lname = a.name.to_ascii_lowercase();
             let bound = lname.strip_prefix("data-attr-");
             let attr = bound.unwrap_or(&lname);
-            // still bound after expansion: the value is not known at build time
             if bound.is_some() && is_tool_attr(attr) {
                 let msg = format!("{attr} must be static: write {} with fixed text, no : binding or {{}}; a component can pass it on with :{attr}=\"$prop\" when its caller gives the prop fixed text", written(attr));
                 self.error(a.pos, "webmcp/dynamic", msg);

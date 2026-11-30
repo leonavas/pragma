@@ -1,12 +1,7 @@
 import { isPlain } from './contract.js'
 
-// Deep Proxy over plain objects and arrays, with read tracking. A reader is a binding record
-// [el, binding, scope], a model record or an owner record { el, s, o, dp } (see dom.js); a write
-// calls S.n(target, key), which schedules exactly the readers of that key.
 const proxies = new WeakMap(), raws = new WeakMap()
-export const S = { n() {}, c: null, u: null } // n: notify; c: target being created (its writes do not notify); u: undo log
-// While an event handler runs synchronously, S.u records each write as [target, key, had, old]:
-// a call() it starts that fails because of a deploy undoes them before the replay (deploys.md).
+export const S = { n() {}, c: null, u: null }
 const undo = (t, k) => S.u && t !== S.c && S.u.push([t, k, Object.hasOwn(t, k), t[k]])
 
 let reads = new WeakMap(), reader = null
@@ -57,8 +52,6 @@ export function reactive(v) {
   return p
 }
 
-// While a script creates its own state (the top-level `let`s of a component, page or store),
-// its writes do not notify: the render that created the instance reads them next.
 export function create(t, fn) {
   const o = S.c
   S.c = t

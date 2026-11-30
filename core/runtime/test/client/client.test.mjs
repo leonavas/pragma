@@ -26,8 +26,7 @@ async function open(path) {
   page.on('request', r => page.requests.push(new URL(r.url()).pathname))
   await page.goto(server.url + path)
   await page.waitForFunction(() => document.querySelector('#qty')?.textContent !== '')
-  // router.js arrives in idle after the first mount (a click before it is a document navigation);
-  // startRouter writes the history key
+  // a click before router.js loads is a document navigation; startRouter sets history.state.k
   await page.waitForFunction(() => history.state?.k)
   return page
 }
@@ -115,7 +114,6 @@ test('nested <for>/<empty> and keyed diff preserving nodes', async () => {
 test('components: per-instance state, owner action and cleanup on removal', async () => {
   const p = await open('/directives')
   assert.equal(await p.evaluate(() => self.__mounted), 2)
-  // mount(el) receives the component root; the page's mount gets <main data-page>
   assert.deepEqual(await p.evaluate(() => self.__mountRoots), ['counter', 'counter'])
   assert.equal(await p.evaluate(() => self.__pageRoot), 'MAIN')
   await p.locator('#list li[data-key="1"] .inc').click()
@@ -207,10 +205,8 @@ test('props: data-prop-* coerced by the default type, data-with-* live from the 
   assert.deepEqual(await p.$$eval('li .n', e => e.map(x => x.textContent)), ['1', '1'])
   assert.deepEqual(await p.$$eval('li .max', e => e.map(x => x.textContent)), ['3', '7'])
   assert.equal(await text(p, '#box-n'), '5')
-  // `export let initial = 0`: the text "5" becomes the number 5, so +1 gives 6, not "51"
   await p.click('#box-inc')
   assert.equal(await text(p, '#box-n'), '6')
-  // a data-with prop follows the caller's value on the next render
   await p.evaluate(() => __slot.update(s => { s.items[1].max = 9 }))
   await p.waitForFunction(() => [...document.querySelectorAll('li .max')].map(x => x.textContent).join() === '3,9')
   assert.deepEqual(p.errors, [])
@@ -282,7 +278,6 @@ test('script state is reactive: deep writes, array methods, one render per micro
   })
   assert.match(error, /"initial" is a prop and props are read-only/)
   assert.equal(await slot.evaluate(() => __boxes[0].initial), 5)
-  // dev: an object prop is read-only inside too (it is the caller's data); copies are free to change
   const deep = await slot.evaluate(() => {
     const box = __boxes.find(b => b.row)
     const errors = []
@@ -398,7 +393,6 @@ test('router: prefetch on hover and by viewport', async () => {
   const b = await open('/b')
   await b.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.endsWith('/assets/ssr.js')))
   await b.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.endsWith('/directives')))
-  // a link in view downloads the route module but does not run it until navigation
   assert.equal(await b.evaluate(() => !!document.querySelector('link[rel=modulepreload][href$="/assets/ssr.js"]')), true)
   assert.equal(await b.evaluate(() => self.__ssrModuleRan), undefined)
   assert.equal(b.requests.includes('/ssr'), false)
@@ -956,4 +950,192 @@ test('event arguments accept the number literals the compiler accepts', async ()
   await p.click('#nums')
   assert.equal(await text(p, '#got'), 'number:0.5|number:1000|number:-0.0025|number:1|number:1|number:7')
   assert.deepEqual(p.errors, [])
+})
+
+async function deployed({ boot, init } = {}) {
+  const ctx = await browser.newContext()
+  if (init) await ctx.addInitScript(init)
+  const page = await ctx.newPage()
+  page.errors = []
+  page.docs = 0
+  page.hits = {}
+  page.on('pageerror', e => page.errors.push(e.message))
+  page.on('request', r => {
+    const path = new URL(r.url()).pathname
+    page.hits[path] = (page.hits[path] ?? 0) + 1
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) page.docs++
+  })
+  await boot?.(page)
+  await page.goto(server.url + '/deploy')
+  if (boot) return page
+  await page.waitForFunction(() => self.__deploy && history.state?.k)
+  await page.evaluate(() => { self.__first = 1 })
+  return page
+}
+
+const serve = (p, b) => p.route('**/_pragma/build.json', r => r.fulfill({ json: { build: b } }))
+function gone(p, path, misses = Infinity, methods = ['GET', 'HEAD']) {
+  let n = 0
+  return p.route(server.url + path, r => (methods.includes(r.request().method()) && n++ < misses ? r.fulfill({ status: 404, body: '' }) : r.fallback()))
+}
+const reloaded = p => p.waitForFunction(() => self.__deploy && !self.__first)
+async function advance(p, done, ms = 1000) {
+  for (let i = 0; i < 200; i++) {
+    if (await done()) return
+    await p.clock.runFor(ms).catch(() => {})
+  }
+  throw new Error('advance: condition never met')
+}
+const shows = (p, sel, value) => () => p.evaluate(([s, v]) => document.querySelector(s)?.textContent === v, [sel, value]).catch(() => false)
+
+test('deploy: a response from a newer build marks the page stale; the next navigation loads a document with the stores carried', async () => {
+  const p = await deployed()
+  await p.route('**/_action/**', r => r.fulfill({ headers: { 'content-type': 'application/json', 'x-pragma-build': 'b2' }, body: '{"name":"saved"}' }))
+  await p.evaluate(() => { __deploy.shared.bag.count = 3 })
+  await p.click('#save')
+  await p.waitForFunction(() => document.querySelector('#stale').textContent === 'true')
+  assert.equal(await text(p, '#result'), 'saved')
+  await p.click('#next')
+  await p.waitForURL('**/deploy?to=2')
+  await reloaded(p)
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '#qty'), '3')
+  assert.equal(await text(p, '#n'), '0')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: an app import() of a chunk the deploy removed reloads, carries the page and replays the click; the catch never runs', async () => {
+  const p = await deployed()
+  await serve(p, 'b2')
+  await gone(p, '/assets/deploy-lazy.js', 1)
+  await p.evaluate(() => { __deploy.shared.bag.count = 4 })
+  await p.fill('#note', 'kept')
+  await p.click('#load')
+  await reloaded(p)
+  await p.waitForFunction(() => document.querySelector('#result').textContent === 'loaded')
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '#n'), '1')
+  assert.equal(await text(p, '#qty'), '4')
+  assert.equal(await p.inputValue('#note'), 'kept')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: a chunk that 404s and is back within the probes loads without a reload', async () => {
+  const p = await deployed()
+  await p.clock.install()
+  await gone(p, '/assets/deploy-lazy.js', 2)
+  await p.click('#load')
+  await advance(p, shows(p, '#result', 'loaded'))
+  assert.equal(p.docs, 1)
+  assert.equal(p.hits['/assets/deploy-lazy.js'], 4)
+  assert.equal(await text(p, '#n'), '1')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: a chunk still gone after every probe, with no newer build, reaches the app catch', async () => {
+  const p = await deployed()
+  await p.clock.install()
+  await gone(p, '/assets/deploy-lazy.js')
+  await p.click('#load')
+  await advance(p, shows(p, '#result', 'caught'))
+  assert.equal(p.docs, 1)
+  assert.equal(p.hits['/_pragma/build.json'], 7)
+  assert.equal(p.hits['/assets/deploy-lazy.js'], 8)
+})
+
+test('deploy: offline, a failed import reaches the app catch at once, without probes', async () => {
+  const p = await deployed()
+  await p.context().setOffline(true)
+  await p.click('#load')
+  await p.waitForFunction(() => document.querySelector('#result').textContent === 'caught', null, { timeout: 3000 })
+  assert.equal(p.docs, 1)
+  assert.equal(p.hits['/_pragma/build.json'], undefined)
+})
+
+test('deploy: action 409 stale with a newer build reloads and replays the call once', async () => {
+  const p = await deployed()
+  await serve(p, 'b2')
+  const posts = []
+  await p.route('**/_action/**', r => (posts.push(r.request().postDataJSON()), posts.length === 1 ? r.fulfill({ status: 409, json: { error: { message: 'Stale', code: 'stale' } } }) : r.fallback()))
+  await p.click('#save')
+  await reloaded(p)
+  await p.waitForFunction(() => document.querySelector('#result').textContent === 'save')
+  assert.equal(p.docs, 2)
+  assert.deepEqual(posts, [{ n: 1 }, { n: 1 }])
+  assert.equal(await text(p, '#n'), '1')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: action 409 stale from the tab\'s own build is asked again after 1 s, without a reload', async () => {
+  const p = await deployed()
+  await p.clock.install()
+  let posts = 0
+  await p.route('**/_action/**', r => (++posts === 1 ? r.fulfill({ status: 409, json: { error: { message: 'Stale', code: 'stale' } } }) : r.fallback()))
+  const asked = p.waitForRequest('**/_pragma/build.json')
+  await p.click('#save')
+  await asked
+  assert.equal(posts, 1)
+  await advance(p, shows(p, '#result', 'save'))
+  assert.equal(posts, 2)
+  assert.equal(p.docs, 1)
+  assert.equal(await text(p, '#n'), '1')
+})
+
+test('deploy: one automatic reload per target build; a second failure shows the update notice and the catch gets StaleError', async () => {
+  const p = await deployed()
+  await serve(p, 'b2')
+  await gone(p, '/assets/deploy-lazy.js')
+  await p.click('#load')
+  await reloaded(p)
+  await p.waitForFunction(() => document.querySelector('#result').textContent === 'stale')
+  await p.waitForSelector('[data-pragma-update]')
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '[data-pragma-update] [role=status]'), 'A new version is available')
+})
+
+test('deploy: hidden for a minute while a newer build exists reloads with page state, stores and fields carried', async () => {
+  const p = await deployed()
+  await p.clock.install()
+  await serve(p, 'b2')
+  await p.evaluate(() => { __state.n = 5; __deploy.shared.bag.count = 2 })
+  await p.fill('#note', 'kept')
+  await p.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  })
+  await p.clock.runFor(59e3)
+  assert.equal(p.docs, 1)
+  await advance(p, () => p.evaluate(() => !self.__first && document.querySelector('#note')?.value === 'kept').catch(() => false))
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '#n'), '5')
+  assert.equal(await text(p, '#qty'), '2')
+})
+
+test('deploy boot: an entry that fails before the kernel runs is probed and the page reloads when it is back', async () => {
+  const p = await deployed({ boot: p => Promise.all([p.clock.install(), gone(p, '/assets/entry/deploy.js', 1)]) })
+  await advance(p, () => p.evaluate(() => !!self.__deploy).catch(() => false))
+  assert.equal(p.docs, 2)
+  assert.equal(p.hits['/assets/entry/deploy.js'], 3)
+})
+
+test('deploy boot: offline, the probes wait for the online event', async () => {
+  const p = await deployed({
+    init: () => Object.defineProperty(navigator, 'onLine', { get: () => self.__online ?? false, configurable: true }),
+    boot: p => Promise.all([p.clock.install(), gone(p, '/assets/entry/deploy.js', 1)]),
+  })
+  await p.waitForFunction(() => document.readyState === 'complete')
+  await p.clock.runFor(60e3)
+  assert.equal(p.docs, 1)
+  assert.equal(p.hits['/assets/entry/deploy.js'], 1)
+  await p.evaluate(() => { self.__online = true; dispatchEvent(new Event('online')) })
+  await advance(p, () => p.evaluate(() => !!self.__deploy).catch(() => false))
+  assert.equal(p.docs, 2)
+})
+
+test('deploy boot: an entry that keeps failing reloads the page at most 3 times', async () => {
+  const p = await deployed({ boot: p => Promise.all([p.clock.install(), gone(p, '/assets/entry/deploy.js', Infinity, ['GET'])]) })
+  await advance(p, () => p.docs === 4)
+  for (let i = 0; i < 60; i++) await p.clock.runFor(1000).catch(() => {})
+  assert.equal(p.docs, 4)
+  assert.equal(await p.evaluate(() => JSON.parse(sessionStorage.getItem('pragma:boot')).n), 3)
 })

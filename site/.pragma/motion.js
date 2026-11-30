@@ -1,7 +1,5 @@
 import { H, L } from './dom.js'
 
-// Enter/leave motion for block bodies: a new body gets data-entering until its animations end;
-// a body that leaves gets data-leaving (inert) and is removed when its animations end.
 const MOTION_GRACE_MS = 50
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let leaving = [], entering = []

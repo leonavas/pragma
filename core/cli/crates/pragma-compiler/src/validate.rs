@@ -1,6 +1,5 @@
-//! Per-file validation (SPEC §3, §10): what does not depend on scope or expansion.
 use crate::directive::{self, Dir, component_tag, is_component_name, is_component_tag};
-use crate::html::{Element, Node, Pos, is_blank};
+use crate::html::{Element, Node, Pos, each_element, elements, error_at, is_blank};
 use pragma_diag::Diagnostic;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -11,10 +10,6 @@ pub enum Kind {
     Layout,
     NestedLayout,
     Component,
-}
-
-pub fn diag(files: &[PathBuf], pos: Pos, rule: &'static str, msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(files[pos.file as usize].clone(), pos.line, pos.col, rule, msg)
 }
 
 pub struct ClassCheck {
@@ -45,14 +40,13 @@ impl ClassCheck {
             return;
         }
         if pragma_css::is_arbitrary(class) {
-            out.push(diag(files, pos, "css/arbitrary-value", format!("arbitrary value \"{class}\" is not supported; use a utility from .pragma/docs/classes.md or add a class in lib/theme.css")));
+            out.push(error_at(files, pos, "css/arbitrary-value", format!("arbitrary value \"{class}\" is not supported; use a utility from .pragma/docs/classes.md or add a class in lib/theme.css")));
         } else {
-            out.push(diag(files, pos, "css/unknown-class", format!("class \"{class}\" is not a supported utility nor defined in the project CSS")));
+            out.push(error_at(files, pos, "css/unknown-class", format!("class \"{class}\" is not a supported utility nor defined in the project CSS")));
         }
     }
 }
 
-/// Classes defined in CSS (`.name` outside comments, strings and `url()`).
 pub fn css_classes(css: &str, out: &mut HashSet<String>) {
     let b = css.as_bytes();
     let mut i = 0;
@@ -98,13 +92,13 @@ pub struct FileCheck<'a> {
 
 impl FileCheck<'_> {
     fn err(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.diags.push(diag(self.files, pos, rule, msg));
+        self.diags.push(error_at(self.files, pos, rule, msg));
     }
 
     pub fn run(&mut self, tree: &[Node], file_pos: Pos) {
         match self.kind {
             Kind::Component => {
-                let roots: Vec<&Element> = tree.iter().filter_map(|n| if let Node::Element(e) = n { Some(e) } else { None }).collect();
+                let roots: Vec<&Element> = elements(tree).collect();
                 let text = stray_text(tree);
                 if roots.len() != 1 || text.is_some() {
                     self.err(text.or(roots.get(1).map(|e| e.pos)).unwrap_or(file_pos), "html/component", "a component needs exactly 1 root element");
@@ -123,7 +117,7 @@ impl FileCheck<'_> {
 
     fn nested_layout(&mut self, tree: &[Node], file_pos: Pos) {
         let mut slots = Vec::new();
-        find_slots(tree, &mut slots);
+        each_element(tree, &mut |e| if e.is("slot") { slots.push(e) });
         match slots.as_slice() {
             [] => self.err(file_pos, "html/layout", "a nested layout needs <slot></slot>"),
             [slot] => {
@@ -137,7 +131,7 @@ impl FileCheck<'_> {
 
     fn layout(&mut self, tree: &[Node], file_pos: Pos) {
         let mut mains = Vec::new();
-        find_mains(tree, &mut mains);
+        each_element(tree, &mut |e| if e.is("main") && e.has("data-page") { mains.push(e) });
         match mains.as_slice() {
             [] => self.err(file_pos, "html/layout", "the layout needs <main data-page><slot></slot></main>"),
             [main] => {
@@ -307,7 +301,6 @@ impl FileCheck<'_> {
         }
     }
 
-    /// JSON-LD of a page: valid JSON; `{path}` only inside strings, with roots the server knows.
     fn json_ld(&mut self, e: &Element) {
         let (text, start) = match e.children.first() {
             Some(Node::Text(t, p)) => (t.as_str(), *p),
@@ -471,10 +464,7 @@ const ALPINE: &[&str] = &[
 ];
 const SVELTE: &[&str] = &["bind", "on", "class", "style", "use", "transition", "in", "out", "animate", "let"];
 
-/// Directive syntax of other frameworks (Vue, Alpine, Svelte, Angular, React). In pragma it stays a
-/// plain attribute that does nothing, so it is an error that names the pragma form. `name` is lowercase.
 fn foreign_directive(name: &str) -> Option<String> {
-    // `on:click.prevent` → ("on", "click"); modifiers (`.x`, Svelte `|x`) are dropped
     fn dir_arg(rest: &str) -> (&str, &str) {
         let end = rest.find([':', '.']).unwrap_or(rest.len());
         let arg = rest[end..].strip_prefix(':').unwrap_or("");
@@ -492,7 +482,6 @@ fn foreign_directive(name: &str) -> Option<String> {
         && SVELTE.contains(&d)
     {
         let a = &a[..a.find(['.', '|']).unwrap_or(a.len())];
-        // `bind:value` is two-way
         ("Svelte", if d == "bind" && matches!(a, "value" | "checked" | "group") { "model" } else { d }, a)
     } else if let Some(inner) = name.strip_prefix("[(").and_then(|n| n.strip_suffix(")]")) {
         ("Angular", "model", inner)
@@ -538,29 +527,6 @@ fn foreign_directive(name: &str) -> Option<String> {
     Some(format!("`{name}` is {framework} syntax and does nothing in pragma; {hint}"))
 }
 
-fn find_mains<'a>(nodes: &'a [Node], out: &mut Vec<&'a Element>) {
-    for n in nodes {
-        if let Node::Element(e) = n {
-            if e.is("main") && e.has("data-page") {
-                out.push(e);
-            }
-            find_mains(&e.children, out);
-        }
-    }
-}
-
-fn find_slots<'a>(nodes: &'a [Node], out: &mut Vec<&'a Element>) {
-    for n in nodes {
-        if let Node::Element(e) = n {
-            if e.is("slot") {
-                out.push(e);
-            }
-            find_slots(&e.children, out);
-        }
-    }
-}
-
-/// Text outside an element, `{path}` included.
 fn stray_text(nodes: &[Node]) -> Option<Pos> {
     nodes.iter().find_map(|n| match n {
         Node::Text(t, p) if !t.trim().is_empty() => Some(*p),

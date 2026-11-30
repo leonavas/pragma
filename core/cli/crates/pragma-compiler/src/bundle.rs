@@ -42,6 +42,7 @@ impl Request {
     }
 }
 
+#[derive(Default)]
 pub struct Bundle {
     pub files: Vec<(String, String)>,
     pub entries: BTreeMap<String, String>,
@@ -158,7 +159,7 @@ fn load_cache(dir: &Path, key: &str) -> Option<Bundle> {
         let name = f.as_str()?;
         files.push((name.to_string(), fs::read_to_string(dir.join("out").join(name)).ok()?));
     }
-    Some(Bundle { files, entries, aliases: BTreeMap::new() })
+    Some(Bundle { files, entries, ..Bundle::default() })
 }
 
 fn save_cache(dir: &Path, key: &str, b: &Bundle) {
@@ -236,8 +237,6 @@ fn describe(kind: &str, text: &str, id: &str, fallback: &'static str) -> (&'stat
     }
 }
 
-/// Rolldown names its inputs by path: keep package paths from `node_modules/`, and hide the
-/// synthetic entry files in the build's temp cache (they are the app's own imports).
 fn tidy(text: &str) -> String {
     let parts: Vec<String> = text
         .split('"')
@@ -260,7 +259,7 @@ fn push_once(diags: &mut Vec<Diagnostic>, d: Diagnostic) {
 
 pub fn bundle(root: &Path, cache_dir: &Path, prod: bool, requests: &BTreeMap<String, Request>, diags: &mut Vec<Diagnostic>) -> Option<Bundle> {
     if requests.is_empty() {
-        return Some(Bundle { files: Vec::new(), entries: BTreeMap::new(), aliases: BTreeMap::new() });
+        return Some(Bundle::default());
     }
     let groups = groups(requests);
     let sources: Vec<(String, String)> = groups.iter().map(|g| (g.name.clone(), entry_source(g, requests))).collect();

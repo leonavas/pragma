@@ -1,5 +1,4 @@
-//! Renders each prebuilt page once at build with the SSR renderer (`.pragma/server/render.js`) in
-//! QuickJS, so initial `let`s, props, derived values and the blocks they decide are in the HTML.
+use crate::project::rel_str;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Error, Module, Result, Runtime};
 use serde_json::Value;
@@ -35,7 +34,6 @@ pub struct Prerender {
     pages: Cell<usize>,
 }
 
-/// Relative paths, plus each app import of an npm package mapped to its client bundle file.
 struct Paths(HashMap<(String, String), String>);
 
 impl Resolver for Paths {
@@ -55,7 +53,7 @@ impl Resolver for Paths {
                 _ => {}
             }
         }
-        Ok(out.to_string_lossy().replace('\\', "/"))
+        Ok(rel_str(&out))
     }
 }
 
@@ -68,20 +66,14 @@ impl Loader for Sources {
     }
 }
 
-fn module_name(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
 impl Prerender {
-    /// `None` when the app has no `.pragma/server/render.js` (an app older than the renderer).
-    /// `packages`: (importing module, package specifier) → the npm bundle file it resolves to.
     pub fn new(root: &Path, framework: &Path, modules: impl Iterator<Item = (PathBuf, String)>, packages: impl Iterator<Item = ((PathBuf, String), PathBuf)>) -> Option<Self> {
-        let mut sources: HashMap<String, String> = modules.map(|(p, src)| (module_name(&p), src)).collect();
-        let packages: HashMap<(String, String), String> = packages.map(|((from, spec), to)| ((module_name(&from), spec), module_name(&to))).collect();
+        let mut sources: HashMap<String, String> = modules.map(|(p, src)| (rel_str(&p), src)).collect();
+        let packages: HashMap<(String, String), String> = packages.map(|((from, spec), to)| ((rel_str(&from), spec), rel_str(&to))).collect();
         for file in [RENDER, "contract.js"] {
             let path = framework.join(file);
             let src = std::fs::read_to_string(root.join(&path)).ok()?;
-            sources.insert(module_name(&path), src);
+            sources.insert(rel_str(&path), src);
         }
         let rt = Runtime::new().ok()?;
         rt.set_memory_limit(MEMORY);
@@ -91,19 +83,16 @@ impl Prerender {
         rt.set_loader(Paths(packages), Sources(sources));
         let ctx = Context::full(&rt).ok()?;
         ctx.with(|ctx| ctx.eval::<(), _>(BROWSER_ONLY)).ok()?;
-        Some(Prerender { _rt: rt, ctx, deadline, render: module_name(&framework.join(RENDER)), pages: Cell::new(0) })
+        Some(Prerender { _rt: rt, ctx, deadline, render: rel_str(&framework.join(RENDER)), pages: Cell::new(0) })
     }
 
-    /// The page body (`<body>` content) rendered from `ops`, or `None` when the render fails: the
-    /// page then keeps its unrendered HTML and the browser fills it at boot.
     pub fn body(&self, ops: &Value, page: Option<&Path>, components: &[(String, PathBuf)]) -> Option<String> {
         let n = self.pages.get();
         self.pages.set(n + 1);
         let entry = format!("__pragma_prerender_{n}.js");
         let mut src = format!("import {{ prerender }} from './{}'\n", self.render);
-        // each script is imported on its own: one that fails to load (a package that throws on
-        // import) is left to the browser, the rest of the page still renders
-        let load = |m: &Path| format!("await import('./{}').catch(() => undefined)", module_name(m));
+        // One import per script: a package that throws on import must not stop the page render.
+        let load = |m: &Path| format!("await import('./{}').catch(() => undefined)", rel_str(m));
         if let Some(m) = page {
             src.push_str(&format!("const page = {}\n", load(m)));
         }

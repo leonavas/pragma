@@ -2,10 +2,6 @@ import { traceHeaders, newTrace, build, checkBuild } from './trace.js'
 import { fetchData } from './net.js'
 import { MAIN, MANIFEST, ROUTE_CSS, SHARED_CSS, matchRoute, pageUrl, sortRoutes } from './contract.js'
 
-// Loaded by page.js in idle after the first mount (or on the first navigate/redirect). A click on a
-// link before that is a normal document navigation. A route without JS (manifest `entry: null`)
-// is always a document navigation.
-
 const MAX_HOPS = 20
 const pages = new Map(), seen = new Set(), positions = new Map()
 const noop = () => {}
@@ -13,6 +9,8 @@ let page, log, manifest, here, key, seq = 0, io, mo, hops = 0
 
 const where = u => u.pathname + u.search
 const newKey = () => Math.random().toString(36).slice(2)
+const CSS_LINKS = `link[rel=stylesheet], [${SHARED_CSS}], [${ROUTE_CSS}]`
+const hard = (url, pop, replace) => (pop ? location.reload() : location[replace ? 'replace' : 'assign'](url))
 
 function entry(url) {
   manifest ??= fetch(MANIFEST, { headers: traceHeaders() })
@@ -22,7 +20,7 @@ function entry(url) {
   return manifest.then(table => matchRoute(table, url.pathname)?.route)
 }
 
-// The assets binding redirects a raw /a/[id].html to the encoded /a/%5Bid%5D: decoded, both are the same page.
+// The assets binding redirects a raw /a/[id].html to /a/%5Bid%5D: compare decoded paths.
 const pagePath = u => decodeURI(new URL(u, location.href).pathname).replace(/(\/index)?\.html$/, '').replace(/\/$/, '')
 
 function html(u, anyStatus = false) {
@@ -49,16 +47,14 @@ function syncHead(doc) {
   const h = document.head
   const old = [...h.children].filter(own), next = [...doc.head.children].filter(own)
   if (old.length === next.length && old.every((el, i) => el.isEqualNode(next[i]))) return
-  const at = h.querySelector(`link[rel=stylesheet], [${SHARED_CSS}], [${ROUTE_CSS}]`)
+  const at = h.querySelector(CSS_LINKS)
   for (const el of old) el.remove()
   for (const el of next) h.insertBefore(document.importNode(el, true), at)
 }
 
-// Stage the destination in source order. Its paint styles must be ready at the swap;
-// the preloaded block sheet can finish later, under the destination kernel's clone gate.
 function stageRouteCss(doc) {
   const head = document.head, staged = [], blocking = []
-  let after = [...head.querySelectorAll(`link[rel=stylesheet], [${SHARED_CSS}], [${ROUTE_CSS}]`)].at(-1)
+  let after = [...head.querySelectorAll(CSS_LINKS)].at(-1)
   for (const source of doc.head.querySelectorAll(`[${ROUTE_CSS}]`)) {
     const el = document.importNode(source, true)
     el.setAttribute('data-pragma-pending', '')
@@ -93,7 +89,6 @@ const link = el => {
   return a && !a.target && !a.hasAttribute('download') && !a.hasAttribute('data-reload') && a.origin === location.origin ? a : null
 }
 
-// modulepreload downloads and compiles without running: a route module runs only on navigation.
 function preload(m) {
   const href = new URL(m, location.href).href
   if ([...document.querySelectorAll('link[rel=modulepreload]')].some(el => el.href === href)) return
@@ -105,9 +100,9 @@ function preload(m) {
 
 async function prefetch(href) {
   if (page.next) return
-  const url = new URL(href)
-  if (seen.has(where(url)) || where(url) === here) return
-  seen.add(where(url))
+  const url = new URL(href), w = where(url)
+  if (seen.has(w) || w === here) return
+  seen.add(w)
   const e = await entry(url).catch(noop)
   if (!e?.entry) return
   if (!e.ssr) text(pageUrl(e.html)).catch(noop)
@@ -127,8 +122,6 @@ const watch = el => {
   if (a) io.observe(a)
 }
 
-// Added nodes are collected and scanned once when the browser is idle, not inside each render slice;
-// a root inside another collected root is not scanned twice.
 const idle = self.requestIdleCallback ?? setTimeout
 let added = new Set(), scanning = false
 
@@ -178,20 +171,19 @@ export function navigate(to, { replace = false } = {}) {
 export function redirect(to, replace = false) {
   const url = new URL(to, location.href)
   if (url.origin === location.origin && ++hops <= MAX_HOPS) return go(url, false, replace)
-  location[replace ? 'replace' : 'assign'](url)
+  hard(url, false, replace)
 }
 
 async function go(to, pop, replace) {
   const url = new URL(to, location.href), n = ++seq, t0 = performance.now()
   newTrace()
-  // A tab never runs code of two builds: once a newer deploy is known, a navigation loads the
-  // destination as a document, and the kernel carries the stores across (deploys.md).
   const skewed = b => (b && build && b !== build && page.stale(b), page.next)
-  if (page.next) return page.jump(url, pop, replace)
+  const jump = () => n === seq && page.jump(url, pop, replace)
+  if (page.next) return jump()
   let e, doc, route, pending, css, moved
   try {
     e = await entry(url)
-    if (skewed(e?.build)) return n === seq && page.jump(url, pop, replace)
+    if (skewed(e?.build)) return jump()
     if (e?.entry) {
       pending = e.loader && !e.ssr ? fetchData(url) : undefined
       pending?.catch(noop)
@@ -199,16 +191,15 @@ async function go(to, pop, replace) {
       const R = import(e.entry)
       R.catch(noop)
       doc = new DOMParser().parseFromString(await (e.ssr ? html(url, true) : text(pageUrl(e.html))), 'text/html')
-      if (skewed(doc.documentElement.dataset.build)) return n === seq && page.jump(url, pop, replace)
+      if (skewed(doc.documentElement.dataset.build)) return jump()
       css = stageRouteCss(doc)
-      // Additive: the entry installs what this route needs into the live runtime (again: a no-op).
       route = (await R).default
       page.install(route.use)
       await css.ready
     } else e = null
   } catch (err) {
     if (err.moved) moved = err.moved
-    else if (page.next) return n === seq && page.jump(url, pop, replace)
+    else if (page.next) return jump()
     else log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
     e = null
   }
@@ -216,7 +207,7 @@ async function go(to, pop, replace) {
     css?.discard()
     if (n !== seq) return
     if (moved) return redirect(moved, pop || replace)
-    return pop ? location.reload() : location[replace ? 'replace' : 'assign'](url)
+    return hard(url, pop, replace)
   }
 
   positions.set(key, scrollY)
@@ -251,9 +242,8 @@ async function go(to, pop, replace) {
   observe()
 }
 
-// `view-transition-name` makes <main> a stacking context and a backdrop root (a `backdrop-filter`
-// inside it stops blurring), so the page has its name only while a transition runs. A newer
-// transition skips the older one; only the newest removes the attribute.
+// view-transition-name makes <main> a backdrop root (an inner backdrop-filter stops blurring):
+// set it only while a transition runs; only the newest transition removes it.
 let active = null
 
 function transition(swap) {
@@ -295,7 +285,6 @@ export function startRouter(pageApi) {
   }
   document.addEventListener('pointerenter', hover, true)
   document.addEventListener('focusin', hover)
-  // Viewport prefetch waits for the page load and the first /_data and /_layout: it must not compete with them.
   const loaded = new Promise(r => (document.readyState === 'complete' ? r() : addEventListener('load', r, { once: true })))
   Promise.all([loaded, page.loaded]).then(observe)
 }

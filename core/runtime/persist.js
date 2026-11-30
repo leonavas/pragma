@@ -1,8 +1,6 @@
 import { H } from './dom.js'
 import { STORE_KEY, sameKind } from './contract.js'
 
-// Stores that export `persist` (a list of keys): restored synchronously when the store is created,
-// before the first render and mount; saved after each flush that changed them.
 const persisted = []
 const pick = (t, keys) => JSON.stringify(Object.fromEntries(keys.filter(k => k in t).map(k => [k, t[k]])))
 function restore(t, keys, saved) {
@@ -23,7 +21,6 @@ export default function install(K) {
       try { localStorage.setItem(p.k, j) } catch {}
     }
   }
-  // Another tab changed a store: restore it and render the whole page.
   addEventListener('storage', e => {
     const p = persisted.find(p => p.k === e.key)
     if (!p || e.newValue == null) return

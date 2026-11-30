@@ -1,4 +1,3 @@
-// WebSocket, not EventSource: an EventSource per tab uses up the 6 HTTP/1.1 connections per host.
 let boot = null
 let overlay = null
 
@@ -19,7 +18,6 @@ function connect() {
       showOverlay(JSON.parse(data))
     }
   })
-  // the dev server restarted or is down: retry, and `hello` reloads if it is a new process
   socket.addEventListener('close', () => setTimeout(connect, 1000), { once: true })
 }
 
@@ -29,7 +27,7 @@ function swapCss() {
     const url = new URL(link.href, location.href)
     if (url.origin !== location.origin || !url.pathname.endsWith('.css')) continue
     const next = link.cloneNode()
-    // In dev CSS names do not change (/assets/app.css, /assets/css/<route>.css): without ?t= the browser does not refetch.
+    // dev CSS URLs never change: without ?t= the browser does not refetch
     next.href = url.pathname + '?t=' + Date.now()
     // the old sheet is removed only after the new one loads, to avoid a flash of unstyled content
     next.addEventListener('load', () => link.remove(), { once: true })

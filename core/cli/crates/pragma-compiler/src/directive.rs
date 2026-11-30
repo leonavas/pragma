@@ -1,10 +1,7 @@
-//! Directives (SPEC §3): parsing names and paths.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir<'a> {
     Text,
     Attr(&'a str),
-    /// `:--name="path"`: CSS custom property `--name` on the element.
     Var(&'a str),
     Class(&'a str),
     Show,
@@ -19,23 +16,18 @@ pub enum Dir<'a> {
     With(&'a str),
     Open,
     Close,
-    /// `data-page`, `data-reload`, `data-theme`: markers without a path.
     Marker,
-    /// `data-c`, `data-tid`, `data-tpl`, `data-of`, `data-slot`, `data-self`, `data-def`, `data-prop-*`: written only by the build.
     Generated,
 }
 
-/// Internal element for `{path}` beside child elements; written as `<!--{path}-->text<!--}-->`.
 pub const INTERP: &str = "#interp";
 
-/// Part of a `{}` template: literal text (source HTML, `\{` already unescaped) or a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     Text(String),
     Path(String),
 }
 
-/// Splits `a {path} b` (`\{` = literal brace). Err: an unclosed `{` (byte offset).
 pub fn template(v: &str) -> Result<Vec<Part>, usize> {
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -70,7 +62,6 @@ pub fn has_braces(v: &str) -> bool {
     v.contains('{')
 }
 
-/// Template string back from parts (literal `{` escaped as `\{`).
 pub fn join_template(parts: &[Part]) -> String {
     let mut out = String::new();
     for p in parts {
@@ -93,23 +84,18 @@ pub fn template_paths(v: &str) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arg<'a> {
     Path(&'a str),
-    /// `'text'`, `"text"`, number, `true`, `false`, `null`: written as is.
     Literal(&'a str),
     Event,
-    /// The element with the `@event` directive.
     El,
 }
 
-/// `fn`, `fn(arg, …)`, or a store function `shared.cart.add(…)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call<'a> {
     pub name: &'a str,
-    /// `None` without parentheses: the function gets the event.
     pub args: Option<Vec<Arg<'a>>>,
 }
 
 impl Call<'_> {
-    /// `shared.<store>.<fn>`.
     pub fn is_store(&self) -> bool {
         self.name.starts_with("shared.")
     }
@@ -119,7 +105,6 @@ impl Call<'_> {
     }
 }
 
-/// `fn`, `fn(arg, …)` or `shared.store.fn(…)`. Err: what is wrong.
 pub fn parse_call(v: &str) -> Result<Call<'_>, String> {
     let v = v.trim();
     let (name, args) = match v.find('(') {
@@ -166,7 +151,6 @@ pub fn parse_call(v: &str) -> Result<Call<'_>, String> {
     }
 }
 
-/// Event call back to text, with each path argument replaced by `map` (`fn` and `fn()` stay apart).
 pub fn join_call(call: &Call, mut map: impl FnMut(&str) -> String) -> String {
     let Some(args) = &call.args else { return call.name.to_string() };
     let args: Vec<String> = args
@@ -181,7 +165,6 @@ pub fn join_call(call: &Call, mut map: impl FnMut(&str) -> String) -> String {
     format!("{}({})", call.name, args.join(", "))
 }
 
-/// The closest name to `wrong` among `names` (edit distance ≤ 2, or ≤ 1 for short names).
 pub fn did_you_mean<'a>(wrong: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let max = if wrong.chars().count() <= 3 { 1 } else { 2 };
     names
@@ -208,7 +191,6 @@ pub fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// The `<template>` attributes the build writes for `<if>`, `<else-if>`, `<else>`, `<for>` and `<empty>`.
 pub const BLOCKS: &[&str] = &["data-if", "data-else-if", "data-else", "data-for", "data-empty"];
 
 pub fn block_of(e: &crate::html::Element) -> Option<&'static str> {
@@ -232,7 +214,6 @@ pub fn tag_of(block: &str) -> &'static str {
     }
 }
 
-/// Paths read by a value directive: the `{}` paths of a template (`data-text`, `data-attr-*` with `{`), or the path itself.
 pub fn values(d: Dir, v: &str) -> Vec<String> {
     match d {
         Dir::Text => template_paths(v),
@@ -242,12 +223,9 @@ pub fn values(d: Dir, v: &str) -> Vec<String> {
 }
 
 pub const ROOTS: &[&str] = &["data", "layout", "state", "shared", "params", "query", "page", "props", "$"];
-/// Roots the server knows before it runs any script: the only ones head tags and JSON-LD read.
 pub const HEAD_ROOTS: &[&str] = &["data", "params", "query"];
-/// Roots SSR ops render (`state` when the server can run the owner's script); `shared` stays on the client.
 pub const SSR_ROOTS: &[&str] = &["data", "layout", "params", "query", "page", "state"];
 
-/// `None`: not `data-*`. `Some(None)`: unknown directive.
 pub fn parse(name: &str) -> Option<Option<Dir<'_>>> {
     let rest = name.strip_prefix("data-")?;
     let d = match rest {
@@ -285,12 +263,11 @@ pub fn parse(name: &str) -> Option<Option<Dir<'_>>> {
     Some(if empty_arg { None } else { Some(d) })
 }
 
-/// Name after `--` in `:--name`: lowercase kebab-case (HTML lowercases attribute names, CSS does not).
+// Lowercase only: HTML lowercases attribute names, CSS does not.
 pub fn is_css_var_name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// `barLeft`, `bar_left` → `bar-left`.
 pub fn kebab(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -302,13 +279,10 @@ pub fn kebab(s: &str) -> String {
     out.trim_start_matches('-').to_string()
 }
 
-/// A CSS custom property value known at build time; `None` when it could add declarations or markup.
 pub fn css_value(v: &str) -> Option<&str> {
     (!v.contains([';', '{', '}', '<'])).then_some(v.trim())
 }
 
-/// A JS literal written as the value of `:attr`, `:--name` or a prop: `true`, `false`, `null`,
-/// a number (`-2.5`) or a quoted string (`'x'`, `"x"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Literal {
     Bool(bool),
@@ -318,7 +292,6 @@ pub enum Literal {
 }
 
 impl Literal {
-    /// As a static attribute: `None` leaves it out, `Some(None)` writes it empty.
     pub fn attr(&self) -> Option<Option<String>> {
         match self {
             Literal::Bool(false) | Literal::Null => None,
@@ -338,9 +311,7 @@ impl Literal {
     }
 }
 
-/// Number grammars, both read again by the runtime (core/runtime/directives.js), which must accept
-/// the same sets: a value literal (`:attr`, `:--name`, props) is `-?\d+(\.\d+)?`; an event call
-/// argument is any finite number Rust's `f64` parser reads (also `.5`, `1.`, `1e3`, `+1`).
+// Must accept the same numbers as core/runtime/directives.js.
 fn is_value_number(v: &str) -> bool {
     let digits = v.strip_prefix('-').unwrap_or(v);
     let (int, frac) = digits.split_once('.').unwrap_or((digits, "0"));
@@ -367,9 +338,12 @@ pub fn literal(v: &str) -> Option<Literal> {
     is_value_number(v).then(|| Literal::Number(v.to_string()))
 }
 
+pub fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '$'
+}
+
 pub fn is_ident(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$')
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$') && s.chars().all(is_ident_char)
 }
 
 pub fn check_path(v: &str, neg_ok: bool) -> Result<(), String> {
@@ -392,7 +366,6 @@ pub fn check_path(v: &str, neg_ok: bool) -> Result<(), String> {
     }
 }
 
-/// A path as the author wrote it: `$x` (the build reads it as `$.x`).
 pub fn source_form(v: &str) -> String {
     v.replace("$.", "$")
 }
@@ -408,20 +381,16 @@ pub fn root(path: &str) -> &str {
     split_neg(path).1.split('.').next().unwrap_or("")
 }
 
-/// `x in path` -> (x, path).
 pub fn parse_for(v: &str) -> Option<(&str, &str)> {
     let mut it = v.split_whitespace();
     let (var, kw, path) = (it.next()?, it.next()?, it.next()?);
     (kw == "in" && it.next().is_none() && is_ident(var)).then_some((var, path))
 }
 
-/// `<script type="application/ld+json">`: structured data (a head tag of the page, never a module).
 pub fn is_json_ld(e: &crate::html::Element) -> bool {
     e.is("script") && e.value("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("application/ld+json"))
 }
 
-/// `{path}` inside the strings of a JSON-LD text: (byte offset of `{`, byte length of `{…}`, path).
-/// Err: byte offset of a `{` without `}` in its string.
 pub fn json_ld_paths(text: &str) -> Result<Vec<(usize, usize, &str)>, usize> {
     let b = text.as_bytes();
     let (mut out, mut i, mut in_string) = (Vec::new(), 0, false);
@@ -447,8 +416,6 @@ pub fn json_ld_paths(text: &str) -> Result<Vec<(usize, usize, &str)>, usize> {
     Ok(out)
 }
 
-/// Checks the JSON of a JSON-LD text (each `{path}` counts as string content).
-/// Err: (byte offset, message).
 pub fn json_ld_check(text: &str) -> Result<(), (usize, String)> {
     let mut plain = text.to_string();
     for (at, len, _) in json_ld_paths(text).map_err(|at| (at, "unclosed `{` in a JSON string: write {path}, or \\u007b for a literal brace".to_string()))? {

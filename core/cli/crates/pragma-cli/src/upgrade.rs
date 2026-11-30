@@ -1,11 +1,10 @@
 use crate::layout::{DEV_OUT, SKIPPED_NAMES};
 use crate::new::{core_files, write};
 use pragma_jslint::legacy;
-use pragma_diag::Diagnostic;
+use pragma_diag::{Diagnostic, Severity};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// How the app's `.pragma/` differs from the one embedded in this binary (paths relative to the app).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CoreDiff {
     pub added: Vec<String>,
@@ -51,8 +50,6 @@ pub fn diff(root: &Path) -> CoreDiff {
     out
 }
 
-/// The files an app in the old `core/` layout still has from that layout; its own files in `core/`
-/// are not listed.
 fn legacy_files(root: &Path) -> Vec<String> {
     if !legacy::MARKERS.iter().any(|marker| root.join(marker).is_file()) {
         return Vec::new();
@@ -60,8 +57,6 @@ fn legacy_files(root: &Path) -> Vec<String> {
     legacy::FILES.iter().filter(|rel| root.join(rel).is_file()).map(|rel| rel.to_string()).collect()
 }
 
-/// Makes `.pragma/` equal to the embedded version and removes the files of the old `core/` layout,
-/// its markers last: a run that stops halfway still finds the layout the next time.
 pub fn upgrade(root: &Path) -> Result<CoreDiff, String> {
     let changes = diff(root);
     for (rel, content) in core_files() {
@@ -69,6 +64,7 @@ pub fn upgrade(root: &Path) -> Result<CoreDiff, String> {
             write(&root.join(&rel), content)?;
         }
     }
+    // legacy markers go last: a run that stops halfway still finds the old layout next time
     let (markers, rest): (Vec<&String>, Vec<&String>) = changes.removed.iter().partition(|rel| legacy::MARKERS.contains(&rel.as_str()));
     for rel in rest.into_iter().chain(markers) {
         let path = root.join(rel);
@@ -88,7 +84,6 @@ pub fn installed_version(root: &Path) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// `app/core-outdated` warning for `pragma check`, when `.pragma/` is not this binary's version.
 pub fn outdated(root: &Path) -> Option<Diagnostic> {
     let changes = diff(root);
     if changes.is_empty() {
@@ -98,27 +93,20 @@ pub fn outdated(root: &Path) -> Option<Diagnostic> {
     let more = changes.len().saturating_sub(shown.len());
     let more = if more > 0 { format!(" and {more} more") } else { String::new() };
     let current = env!("CARGO_PKG_VERSION");
-    let message = match installed_version(root) {
-        Some(from) if from != current => format!(
-            ".pragma/ is at {from}, installed pragma is {current} ({}{more}); run `pragma upgrade`",
-            shown.join(", ")
-        ),
-        _ => format!(
-            ".pragma/ differs from the version in pragma {current} ({}{more}); run `pragma upgrade`",
-            shown.join(", ")
-        ),
+    let state = match installed_version(root) {
+        Some(from) if from != current => format!(".pragma/ is at {from}, installed pragma is {current}"),
+        _ => format!(".pragma/ differs from the version in pragma {current}"),
     };
+    let message = format!("{state} ({}{more}); run `pragma upgrade`", shown.join(", "));
     Some(Diagnostic::warning(".pragma", 1, 1, "app/core-outdated", message))
 }
 
-/// Before `pragma build`: an outdated `.pragma/` stops the build (the compiler may emit ops the old
-/// runtime cannot render), unless `allow`. Ok: the warning to print, if any.
 pub fn build_gate(root: &Path, allow: bool) -> Result<Option<Diagnostic>, (Diagnostic, String)> {
     match outdated(root) {
         None => Ok(None),
         Some(warning) if allow => Ok(Some(warning)),
         Some(mut error) => {
-            error.severity = pragma_diag::Severity::Error;
+            error.severity = Severity::Error;
             Err((error, ".pragma/ is older than this pragma: run `pragma upgrade` first (or `pragma build --allow-outdated-core` to build with it anyway)".into()))
         }
     }

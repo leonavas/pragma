@@ -1,9 +1,8 @@
+const has = (binding, ...names) => names.every((name) => typeof binding?.[name] === 'function')
+
 function createDb(binding) {
-  if (!binding) return undefined
-  if (typeof binding.get === 'function' && typeof binding.all === 'function' && typeof binding.run === 'function') {
-    return binding
-  }
-  if (typeof binding.prepare !== 'function') return undefined
+  if (has(binding, 'get', 'all', 'run')) return binding
+  if (!has(binding, 'prepare')) return undefined
   const stmt = (sql, params) => {
     const q = binding.prepare(sql)
     const args = params.length === 1 && Array.isArray(params[0]) ? params[0] : params
@@ -24,11 +23,8 @@ function createDb(binding) {
 }
 
 function createKv(binding) {
-  if (!binding) return undefined
-  if (typeof binding.get === 'function' && typeof binding.put === 'function' && typeof binding.delete === 'function') {
-    return binding
-  }
-  if (typeof binding.get === 'function' && typeof binding.put === 'function' && typeof binding.del === 'function') {
+  if (has(binding, 'get', 'put', 'delete')) return binding
+  if (has(binding, 'get', 'put', 'del')) {
     return {
       get: (key, opts) => binding.get(key, opts),
       put: (key, value, opts) => binding.put(key, value, opts),
@@ -39,11 +35,7 @@ function createKv(binding) {
 }
 
 function createFiles(binding) {
-  if (!binding) return undefined
-  if (typeof binding.get === 'function' && typeof binding.put === 'function' && typeof binding.delete === 'function') {
-    return binding
-  }
-  return undefined
+  return has(binding, 'get', 'put', 'delete') ? binding : undefined
 }
 
 export function createPlatform(env) {

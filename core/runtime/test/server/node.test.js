@@ -92,12 +92,16 @@ test('param route falls back to its HTML via the manifest', async () => {
   assert.match(await res.text(), /<title>Product<\/title>/)
 })
 
-test('missing paths respond _404.html with 404', async () => {
-  for (const path of ['/nothing', '/shop/42/extra', '/assets/missing.css', '/..%2f..%2fetc/passwd', '/%2e%2e/package.json']) {
+test('missing paths respond _404.html with 404, missing assets a bare 404', async () => {
+  for (const path of ['/nothing', '/shop/42/extra', '/..%2f..%2fetc/passwd', '/%2e%2e/package.json']) {
     const res = await get(path)
     assert.equal(res.status, 404, path)
     assert.match(await res.text(), /Page not found/)
   }
+  const asset = await get('/assets/missing.css')
+  assert.equal(asset.status, 404)
+  assert.equal(asset.headers.get('cache-control'), 'no-store')
+  assert.equal(await asset.text(), '')
 })
 
 test('ETag allows 304 and HEAD sends no body', async () => {
@@ -234,7 +238,6 @@ test('serves precompressed .br and .gz sidecars with matching headers and preser
     assert.equal(plain.headers['content-length'], String(js.length))
     assert.deepEqual(plain.body, js)
 
-    // When markdown negotiation also adds Vary: Accept, accept-encoding is preserved.
     const page = await rawGet(`${preBase}/`, { accept: 'text/html', 'accept-encoding': 'br' })
     assert.equal(page.status, 200)
     assert.equal(page.headers['content-encoding'], 'br')
@@ -245,6 +248,43 @@ test('serves precompressed .br and .gz sidecars with matching headers and preser
     assert.match(vary, /\baccept\b(?!-)/)
   } finally {
     preServer.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('serves byte ranges of video and audio', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pragma-node-range-'))
+  const video = Buffer.from(Array.from({ length: 5 * 1024 * 1024 }, (_, i) => i % 251))
+  writeFileSync(join(dir, 'clip.mp4'), video)
+  const rangeServer = serve(createHandler({ routes: [] }), { root: dir, port: 0 })
+  await once(rangeServer, 'listening')
+  const range = (r) => fetch(`http://127.0.0.1:${rangeServer.address().port}/clip.mp4`, { headers: { range: r } })
+  const size = video.length
+  const chunk = 4 * 1024 * 1024
+  try {
+    const first = await range('bytes=0-99')
+    assert.equal(first.status, 206)
+    assert.equal(first.headers.get('content-range'), `bytes 0-99/${size}`)
+    assert.equal(first.headers.get('accept-ranges'), 'bytes')
+    assert.equal(first.headers.get('content-type'), 'video/mp4')
+    assert.deepEqual(Buffer.from(await first.arrayBuffer()), video.subarray(0, 100))
+
+    const open = await range('bytes=100-')
+    assert.equal(open.status, 206)
+    assert.equal(open.headers.get('content-range'), `bytes 100-${100 + chunk - 1}/${size}`)
+    assert.deepEqual(Buffer.from(await open.arrayBuffer()), video.subarray(100, 100 + chunk))
+
+    const tail = await range('bytes=-10')
+    assert.equal(tail.status, 206)
+    assert.equal(tail.headers.get('content-range'), `bytes ${size - 10}-${size - 1}/${size}`)
+    assert.deepEqual(Buffer.from(await tail.arrayBuffer()), video.subarray(size - 10))
+
+    const past = await range('bytes=99999999-')
+    assert.equal(past.status, 416)
+    assert.equal(past.headers.get('content-range'), `bytes */${size}`)
+    await past.arrayBuffer()
+  } finally {
+    rangeServer.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -1,5 +1,5 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const PLAYWRIGHT: &str = "1.65.1";
@@ -7,9 +7,7 @@ const TARGETS: &str = "quick | rust | server | client | overlays | e2e | package
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if let Some(cmd) = args.first().map(String::as_str)
-        && cmd == "release"
-    {
+    if args.first().is_some_and(|cmd| cmd == "release") {
         return release(&Ctx::new(), &args[1..]);
     }
     let target = match args.as_slice() {
@@ -63,36 +61,8 @@ fn release(ctx: &Ctx, args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let cargo_toml = ctx.cli.join("Cargo.toml");
-    let src = match std::fs::read_to_string(&cargo_toml) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cannot read {}: {e}", cargo_toml.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    let mut replaced = false;
-    let mut section = "";
-    let updated: Vec<String> = src
-        .lines()
-        .map(|line| {
-            if line.starts_with('[') {
-                section = line.trim();
-            }
-            if !replaced && section == "[workspace.package]" && line.trim_start().starts_with("version = \"") {
-                replaced = true;
-                format!("version = \"{ver}\"")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect();
-    if !replaced {
-        eprintln!("could not find `version = \"...\"` under [workspace.package] in {}", cargo_toml.display());
-        return ExitCode::FAILURE;
-    }
-    if let Err(e) = std::fs::write(&cargo_toml, format!("{}\n", updated.join("\n"))) {
-        eprintln!("cannot write {}: {e}", cargo_toml.display());
+    if let Err(e) = set_workspace_version(&ctx.cli.join("Cargo.toml"), ver) {
+        eprintln!("{e}");
         return ExitCode::FAILURE;
     }
     println!("› updated core/cli/Cargo.toml to {ver}");
@@ -136,6 +106,30 @@ fn release(ctx: &Ctx, args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn set_workspace_version(cargo_toml: &Path, ver: &str) -> Result<(), String> {
+    let src = std::fs::read_to_string(cargo_toml).map_err(|e| format!("cannot read {}: {e}", cargo_toml.display()))?;
+    let mut replaced = false;
+    let mut section = "";
+    let updated: Vec<String> = src
+        .lines()
+        .map(|line| {
+            if line.starts_with('[') {
+                section = line.trim();
+            }
+            if !replaced && section == "[workspace.package]" && line.trim_start().starts_with("version = \"") {
+                replaced = true;
+                format!("version = \"{ver}\"")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    if !replaced {
+        return Err(format!("could not find `version = \"...\"` under [workspace.package] in {}", cargo_toml.display()));
+    }
+    std::fs::write(cargo_toml, format!("{}\n", updated.join("\n"))).map_err(|e| format!("cannot write {}: {e}", cargo_toml.display()))
+}
+
 struct Ctx {
     core: PathBuf,
     cli: PathBuf,
@@ -147,8 +141,7 @@ impl Ctx {
     fn new() -> Self {
         let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let core = cli.parent().unwrap().to_path_buf();
-        // xtask runs from <target dir>/<profile>/xtask, wherever .cargo/config.toml or
-        // CARGO_TARGET_DIR puts the target dir.
+        // the target dir may be anywhere (.cargo/config.toml, CARGO_TARGET_DIR): derive it from the exe
         let exe = env::current_exe().expect("cannot locate the xtask binary");
         let target = exe.parent().and_then(|p| p.parent()).expect("xtask is not in a target dir").to_path_buf();
         let tools = env::var_os("PRAGMA_TOOLS_DIR").map(PathBuf::from).unwrap_or_else(|| {
@@ -233,7 +226,6 @@ fn build_release(ctx: &Ctx, title: &str) -> bool {
 }
 
 fn e2e(ctx: &Ctx) -> bool {
-    let bin = ctx.pragma_bin();
     tools(ctx)
         && build_release(ctx, "building pragma (release)")
         && run(
@@ -241,13 +233,12 @@ fn e2e(ctx: &Ctx) -> bool {
             Command::new("node")
                 .args(["--test", "--test-concurrency=1"])
                 .current_dir(ctx.core.join("example/e2e"))
-                .env("PRAGMA", &bin)
+                .env("PRAGMA", ctx.pragma_bin())
                 .env("PLAYWRIGHT_DIR", ctx.tools.join("node_modules")),
         )
 }
 
 fn packages(ctx: &Ctx) -> bool {
-    let bin = ctx.pragma_bin();
     tools(ctx)
         && build_release(ctx, "building pragma (release)")
         && run(
@@ -255,7 +246,7 @@ fn packages(ctx: &Ctx) -> bool {
             Command::new("node")
                 .args(["--test", "--test-concurrency=1"])
                 .arg(ctx.cli.join("xtask/packages/packages.test.mjs"))
-                .env("PRAGMA", &bin)
+                .env("PRAGMA", ctx.pragma_bin())
                 .env("PRAGMA_TOOLS", &ctx.tools)
                 .env("PLAYWRIGHT_DIR", ctx.tools.join("node_modules")),
         )

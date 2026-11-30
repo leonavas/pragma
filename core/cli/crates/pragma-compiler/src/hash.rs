@@ -21,14 +21,16 @@ pub fn short_hash(h: u64) -> String {
     format!("{h:016x}")
 }
 
-pub fn hash8(bytes: &[u8]) -> String {
+pub fn fnv(bytes: &[u8]) -> u64 {
     let mut h = Fnv::new();
     h.write(bytes);
-    short_hash(h.finish())[..8].to_string()
+    h.finish()
 }
 
-/// `data-s` token of a page's or component's CSS: the build writes it on every element that owner
-/// wrote (not on child components' markup, and slot content keeps its writer's token).
+pub fn hash8(bytes: &[u8]) -> String {
+    short_hash(fnv(bytes))[..8].to_string()
+}
+
 pub fn css_owner(kind: &str, name: &str) -> String {
     let mut h = Fnv::new();
     h.write(kind.as_bytes());

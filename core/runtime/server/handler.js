@@ -1,5 +1,5 @@
 import { renderPage, renderHead } from './render.js'
-import { createLogger, flush, fromClient, minSeverity, newSpanId, newTraceId, parseTraceparent, resourceFrom } from './log.js'
+import { createLogger, flush, fromClient, messageOf, minSeverity, newSpanId, newTraceId, parseTraceparent, resourceFrom } from './log.js'
 import { createPlatform } from './platform.js'
 import { createCookies } from './cookies.js'
 import { HttpError, Redirect } from './http.js'
@@ -15,6 +15,10 @@ const json = (body, status = 200) =>
   })
 
 const fail = (message, status) => json({ error: { message } }, status)
+
+const plain = (body, status, headers) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } })
+const reads = (request) => request.method === 'GET' || request.method === 'HEAD'
+const bodyFor = (request, body) => (request.method === 'HEAD' ? null : body)
 
 export function prefersMarkdown(accept) {
   let markdown = 0
@@ -62,6 +66,8 @@ function later(promise, ctx) {
   else return promise
 }
 
+const splice = (html, open, end, body) => html.slice(0, open.index + open[0].length) + body + html.slice(end)
+
 export function createHandler({ routes, middleware, service, layout, build = '' }) {
   const table = sortRoutes(routes)
   const markdownFiles = new Map()
@@ -82,7 +88,7 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
     if (!env.ASSETS) return null
     const missing = await env.ASSETS.fetch(new Request(new URL('/_404', request.url), { headers: request.headers }))
     if (!missing.ok) return null
-    return new Response(request.method === 'HEAD' ? null : missing.body, { status: 404, headers: missing.headers })
+    return new Response(bodyFor(request, missing.body), { status: 404, headers: missing.headers })
   }
 
   function pages(request, env) {
@@ -99,23 +105,20 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
   async function asset(request, env) {
     let res = await env.ASSETS.fetch(request)
     if (new URL(request.url).pathname.startsWith(ASSETS)) {
-      // Right after a deploy the edge can answer 503 for a moment: try again here, unseen.
       for (const ms of [150, 400]) {
         if (res.status !== 503) break
         await new Promise(r => setTimeout(r, ms))
         res = await env.ASSETS.fetch(request)
       }
       if (res.ok || res.status === 304) return immutable(res)
-      // A hashed asset this version lacks: a bare answer the kernel can read (deploys.md), never the
-      // HTML 404 page, never cached, with the build that answered.
+      if (res.status === 416) return res
       const headers = { 'cache-control': 'no-store' }
       if (build) headers['x-pragma-build'] = build
       if (res.status === 503) headers['retry-after'] = '1'
       return new Response(null, { status: res.status === 503 ? 503 : 404, headers })
     }
-    if (res.status !== 404 || (request.method !== 'GET' && request.method !== 'HEAD')) return res
-    // Workers assets serve /a.html and /a/index.html at /a (html_handling "drop-trailing-slash") and
-    // answer a raw /shop/[id].html with a redirect, so the page file is fetched at its encoded clean URL.
+    if (res.status !== 404 || !reads(request)) return res
+    // Workers assets serve pages at clean URLs and redirect a raw /shop/[id].html: fetch the encoded clean URL.
     const m = matchRoute(await pages(request, env), new URL(request.url).pathname)
     if (m?.route.html && !m.route.ssr) {
       const page = await env.ASSETS.fetch(new Request(new URL(pageUrl(m.route.html), request.url), request))
@@ -129,7 +132,6 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
       const url = new URL(request.url)
       const path = url.pathname
       if (path === OTEL) return ingest(request, env, ctx)
-      // From the code that runs, not from the assets: the build of this version, never cached.
       if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
 
       const api = apiTarget(path)
@@ -137,15 +139,13 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
       const target = api?.target ?? path
       const m = matchRoute(table, target)
       if (!kind && m?.route.endpoint) kind = 'endpoint'
-      else if (!kind && (request.method === 'GET' || request.method === 'HEAD')) kind = 'page'
+      else if (!kind && reads(request)) kind = 'page'
       const md = kind === 'page' && env.ASSETS && !/\.[^/]*$/.test(path) ? await markdownFor(path, request, env) : null
       if (kind === 'page' && (path.endsWith('.html') || !m?.route.ssr)) kind = null
       const guarded = Boolean(middleware) && !path.startsWith(ASSETS) && !path.startsWith(PRAGMA)
       if (!kind && !guarded) return dispatch()
 
       const isApi = api !== null
-      // A tab of another build asking for an action or loader this build no longer has: 409 stale,
-      // before any app code runs, so the tab reloads and replays instead of failing (deploys.md).
       const client = request.headers.get('x-pragma-build')
       const skewed = Boolean(build && client && client !== build)
       const start = performance.now()
@@ -211,18 +211,19 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
           if (isApi) return json({ redirect: { status: err.status, location: err.location } })
           return new Response(null, { status: err.status, headers: { location: err.location } })
         }
+        const jsonError = isApi || kind === 'endpoint'
         if (err instanceof HttpError) {
-          if (isApi || kind === 'endpoint') return json({ error: err.body }, err.status)
+          if (jsonError) return json({ error: err.body }, err.status)
           if (err.status === 404) {
             const missing = await notFoundPage(request, env)
             if (missing) return missing
           }
-          return new Response(request.method === 'HEAD' ? null : err.body.message, { status: err.status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+          return plain(bodyFor(request, err.body.message), err.status)
         }
-        const message = err instanceof Error ? err.message : String(err)
+        const message = messageOf(err)
         log.error(message, err)
-        if (isApi || kind === 'endpoint') return fail(message, 500)
-        return new Response('Internal error', { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+        if (jsonError) return fail(message, 500)
+        return plain('Internal error', 500)
       }
 
       const resolve = () => dispatch().catch(failure)
@@ -284,15 +285,14 @@ function finish(res, { api, headers, cookies }) {
 const stale = () => json({ error: { code: 'stale', message: 'The app was updated' } }, 409)
 
 async function data(m, event, skewed) {
-  const { request } = event
-  if (request.method !== 'GET' && request.method !== 'HEAD') return fail('Method not allowed', 405)
+  if (!reads(event.request)) return fail('Method not allowed', 405)
   const load = m?.route.server?.load
   if (!load) return skewed ? stale() : fail('Route has no data', 404)
   return json({ data: (await load(event)) ?? null })
 }
 
 async function layoutData(layout, event) {
-  if (event.request.method !== 'GET' && event.request.method !== 'HEAD') return fail('Method not allowed', 405)
+  if (!reads(event.request)) return fail('Method not allowed', 405)
   if (!layout?.load) return fail('The app has no routes/_layout.server.js', 404)
   return json({ layout: (await layout.load(event)) ?? null })
 }
@@ -353,7 +353,7 @@ async function endpoint(m, event) {
   const handle = headFromGet ? handlers.GET : METHODS.includes(method) && handlers[method]
   if (typeof handle !== 'function') {
     const allow = METHODS.filter((name) => typeof handlers[name] === 'function' || (name === 'HEAD' && typeof handlers.GET === 'function'))
-    return new Response('Method not allowed', { status: 405, headers: { allow: allow.join(', '), 'content-type': 'text/plain; charset=utf-8' } })
+    return plain('Method not allowed', 405, { allow: allow.join(', ') })
   }
   const res = await handle(event)
   if (!(res instanceof Response)) {
@@ -363,27 +363,25 @@ async function endpoint(m, event) {
   return headFromGet ? new Response(null, res) : res
 }
 
-export function earlyHints(html) {
-  if (!html) return null
-  const seen = new Set()
-  const hints = []
-  for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
-    const attrs = match[1]
-    const rel = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs)
-    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs)
-    const relVal = (rel?.[1] ?? rel?.[2] ?? rel?.[3] ?? '').trim().toLowerCase()
-    const hrefVal = (href?.[1] ?? href?.[2] ?? href?.[3] ?? '').trim()
-    if (!hrefVal || /[>\r\n]/.test(hrefVal)) continue
-    if (relVal !== 'stylesheet') continue
-    const hint = `<${hrefVal}>; rel=preload; as=style`
-    if (seen.has(hint)) continue
-    seen.add(hint)
-    hints.push(hint)
-  }
-  return hints.length ? hints.join(', ') : null
+const REL = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+
+function attrValue(attrs, re) {
+  const m = re.exec(attrs)
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
 }
 
-// A script that reaches an npm package is imported on first use; one that fails to load is left to the browser.
+export function earlyHints(html) {
+  if (!html) return null
+  const hints = new Set()
+  for (const [, attrs] of html.matchAll(/<link\b([^>]*)>/gi)) {
+    const href = attrValue(attrs, HREF)
+    if (!href || /[>\r\n]/.test(href) || attrValue(attrs, REL).toLowerCase() !== 'stylesheet') continue
+    hints.add(`<${href}>; rel=preload; as=style`)
+  }
+  return hints.size ? [...hints].join(', ') : null
+}
+
 const loaded = new Map()
 const loadScript = mod => {
   if (typeof mod !== 'function') return mod
@@ -412,7 +410,7 @@ async function page(m, event, layout) {
       payload = { error: { ...err.body, status: err.status } }
       status = err.status
     } else {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = messageOf(err)
       log.error(message, err)
       payload = { error: { message, status: 500 } }
       status = 500
@@ -426,10 +424,9 @@ async function page(m, event, layout) {
     const link = earlyHints(html)
     if (link) headers.set('link', link)
   }
-  return new Response(request.method === 'HEAD' ? null : html, { status, headers })
+  return new Response(bodyFor(request, html), { status, headers })
 }
 
-// A route with no JS has no kernel to show page.error: the server renders it, or the error answers as a plain page.
 function renderError(route, scope, error, log) {
   scope.page = { loading: false, error }
   try {
@@ -444,7 +441,7 @@ function wholeShell(shell, body, scope) {
   const open = /<body\b[^>]*>/.exec(html)
   const end = open ? html.lastIndexOf('</body>') : -1
   if (end < 0) throw new Error('shell has no <body>…</body>')
-  return html.slice(0, open.index + open[0].length) + body + html.slice(end)
+  return splice(html, open, end, body)
 }
 
 function shellWith(shell, body, payload, scope) {
@@ -453,7 +450,7 @@ function shellWith(shell, body, payload, scope) {
     const open = /<main\b[^>]*\bdata-page\b[^>]*>/.exec(html)
     const end = open ? html.indexOf('</main>', open.index) : -1
     if (end < 0) throw new Error('shell has no <main data-page>…</main>')
-    html = html.slice(0, open.index + open[0].length) + body + html.slice(end)
+    html = splice(html, open, end, body)
   }
   const script = `<script type="application/json" id="${DATA_ID}">${JSON.stringify(payload).replace(/</g, '\\u003c')}</script>`
   const i = html.lastIndexOf('</body>')

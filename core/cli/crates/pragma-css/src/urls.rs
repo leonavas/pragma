@@ -1,7 +1,3 @@
-//! `url(…)` references in CSS.
-
-/// Replaces the target of each `url(…)` for which `map` returns a new URL and keeps the rest of
-/// `css` as written. Comments and strings outside `url()` are skipped.
 pub fn map(css: &str, mut map: impl FnMut(&str) -> Option<String>) -> String {
     let bytes = css.as_bytes();
     let mut out = String::with_capacity(css.len());
@@ -47,7 +43,6 @@ fn string_end(bytes: &[u8], open: usize, quote: u8) -> usize {
     bytes.len()
 }
 
-/// `(target start, target end, index of ')')` of the `url(` body that starts at `from`.
 fn target(bytes: &[u8], from: usize) -> Option<(usize, usize, usize)> {
     let skip_space = |mut i: usize| {
         while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {

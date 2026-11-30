@@ -1,4 +1,3 @@
-//! Scenes 6 (one Rust binary + linter), 7 (made for agents) and 8 (close + call to action).
 use super::*;
 
 const TOOLS: [&str; 12] = [
@@ -6,7 +5,6 @@ const TOOLS: [&str; 12] = [
     ".prettierrc", "babel.config.js", "tailwind.config.js", "jest.config.js", "nodemon.json", "rollup.config.js",
 ];
 
-/// The binary: a rounded tile with the mark inside.
 fn binary_tile<'a>(id: &str, cx: f32, cy: f32, size: f32, glow: f32) -> Svgr<'a> {
     let r = size * 0.22;
     let x = cx - size / 2.0;
@@ -21,8 +19,6 @@ fn binary_tile<'a>(id: &str, cx: f32, cy: f32, size: f32, glow: f32) -> Svgr<'a>
         </g>
     )
 }
-
-// ---------- scene 6: one binary, and the linter ----------
 
 const BAD: [&str; 5] = [
     "<section class=\"flex flex-col gap-6\">",
@@ -39,7 +35,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
     }
     let mut v: Vec<Svgr> = Vec::new();
     let to_linter = ease_in_out(prog(t, LINTER - 0.5, 0.8));
-    // the tool cloud, sucked into the binary
     let suck = ease_in(prog(t, BINARY - 0.2, 0.7));
     if suck < 1.0 {
         for (i, name) in TOOLS.iter().enumerate() {
@@ -52,7 +47,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
             v.push(chip(name, x, y, "#2a3037", MUTED, op * (1.0 - suck), sc * lerp(1.0, 0.3, suck)));
         }
     }
-    // the binary tile, centre then aside for the install, then small in the corner
     let tin = prog(t, BINARY, 0.5);
     if tin > 0.0 {
         let side = ease_in_out(prog(t, INSTALL - 0.3, 0.7));
@@ -64,7 +58,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
         let mut tile = vec![binary_tile("bin", cx, cy, size, glow)];
         let (rop, rsc) = pop(t, RUST, 0.45);
         tile.push(group(scale_at(cx, cy + size * 0.5 + 70.0, rsc), rop, text("one binary · written in Rust", cx, cy + size * 0.5 + 80.0, 34.0, SANS, "800", INK, "middle", 1.0)));
-        // verbs orbiting the tile
         let verbs = [("compiles", COMPILES, -1.0, -1.0), ("checks", CHECKS, 1.0, -1.0), ("serves", SERVES, -1.0, 1.0), ("bundles", BUNDLES, 1.0, 1.0)];
         for (name, at, dx, dy) in verbs.iter() {
             let (op, sc) = pop(t, *at, 0.4);
@@ -76,7 +69,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
         v.push(group(scale_at(cx, cy, tsc), clamp01(tin * 3.0) * (1.0 - to_linter), all(tile)));
         v.push(burst(t, BINARY, 960.0, 500.0, 120.0, 700.0, LIME));
     }
-    // no Vite, no esbuild, no config
     let nos = [("Vite", NOVITE, 640.0), ("esbuild", NOESBUILD, 960.0), ("config", NOCONFIG, 1280.0)];
     let nos_out = ease_in(prog(t, INSTALL - 0.4, 0.4));
     for (name, at, x) in nos.iter() {
@@ -92,7 +84,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
         );
         v.push(group(scale_at(*x, y, sc), op * (1.0 - nos_out), body));
     }
-    // install: a terminal next to the tile
     let (iop, ioff) = appear(t, INSTALL - 0.1);
     if iop > 0.0 && to_linter < 1.0 {
         let (x, y, w, h) = (860.0, 300.0, 900.0, 360.0);
@@ -106,7 +97,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
         let card = glass("install", x, y, w, h, 22.0, 0.0, "terminal", body);
         v.push(group(format!("translate({} 0) {}", 120.0 * ioff, bob(t, 0.6, x + w / 2.0, y + h / 2.0)), iop * (1.0 - to_linter), card));
     }
-    // the linter reads everything
     let (lop, loff) = appear(t, LINTER - 0.1);
     if lop > 0.0 {
         let (x, y, w, h) = (150.0, 170.0, 1000.0, 470.0);
@@ -124,7 +114,6 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
             let col = if k == 2 { WARN } else { "#ff6b6b" };
             lines.push(path(format!("M{sx} {ly} q4 6 8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0"), col, 2.5, clamp01(p * 3.0) * if sw > 0.0 { 1.0 } else { 0.0 }));
         }
-        // scanning line
         let scan = ((t - READS) / 1.6).clamp(0.0, 1.0);
         if scan > 0.0 && scan < 1.0 {
             let sy = lerp(y + 80.0, y + h - 30.0, scan);
@@ -132,14 +121,12 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
             lines.push(rect(x + 20.0, sy - 40.0, w - 40.0, 40.0, 0.0, LIME, 0.06));
         }
         let card = glass("lint", x, y, w, h, 22.0, 0.0, "routes/index.html", all(lines));
-        // what it reads
         let reads = ["JavaScript", "HTML", "CSS", "accessibility"];
         let mut chips = Vec::new();
         for (i, r) in reads.iter().enumerate() {
             let (op, sc) = pop(t, READS + 0.4 + i as f32 * 0.3, 0.4);
             chips.push(chip(r, 1420.0, 260.0 + i as f32 * 70.0, "#2a3037", INK, op * (1.0 - prog(t, UNKNOWN - 0.3, 0.4)), sc));
         }
-        // problems
         let probs = [
             ("routes/index.html:2:3 error [html/syntax] <h1> is not closed", "#ff6b6b", UNCLOSED),
             ("routes/index.html:3:6 error [css/unknown-class] class \"text-mute\"…", "#ff6b6b", UNKNOWN),
@@ -165,14 +152,11 @@ pub fn scene6<'a>(t: f32) -> Svgr<'a> {
             lop * (1.0 - exit),
             fframes::svgr!(<g>{card}{all(chips)}{group(String::new(), prog(t, UNKNOWN - 0.6, 0.4), pcard)}{group(scale_at(1460.0, 470.0, nsc), nop, nope)}</g>),
         ));
-        // the binary sits small in the corner while it reads
         let (cop, _) = pop(t, LINTER, 0.5);
         v.push(group(String::new(), cop * (1.0 - exit), fframes::svgr!(<g>{binary_tile("bin-s", 1700.0, 110.0, 90.0, 0.0)}{text("linter · Rust", 1630.0, 120.0, 24.0, MONO, "400", MUTED, "end", 1.0)}</g>)));
     }
     all(v)
 }
-
-// ---------- scene 7: made for agents ----------
 
 const TREE7: [(&str, bool); 12] = [
     ("my-app/", false), ("  AGENTS.md", true), ("  .pragma/docs/", false), ("    components.md", false), ("    css.md", false),
@@ -199,7 +183,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
     }
     let mut v: Vec<Svgr> = Vec::new();
     v.push(kinetic("the part I'm proudest of.", t, PROUD - 0.2, AGENTS - 0.1, 540.0, 80.0, INK));
-    // "made for agents" with an agent cursor
     let (aop, asc) = pop(t, AGENTS - 0.05, 0.5);
     let aout = ease_in(prog(t, AGENTSMD - 0.5, 0.4));
     if aop > 0.0 && aout < 1.0 {
@@ -213,7 +196,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
         v.push(group(scale_at(960.0, 540.0, asc * (1.0 + 0.04 * aout)), aop * (1.0 - aout), body));
         v.push(burst(t, AGENTS, 960.0, 540.0, 120.0, 800.0, LIME));
     }
-    // the app explains itself: AGENTS.md + docs
     let docs_out = ease_in(prog(t, SLIPS - 0.6, 0.5));
     let (top, toff) = appear(t, AGENTSMD - 0.3);
     if top > 0.0 && docs_out < 1.0 {
@@ -242,7 +224,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
             v.push(group(format!("translate({} 0) {}", 110.0 * moff, bob(t, 1.9, x + w / 2.0, y + h / 2.0)), mop * (1.0 - docs_out), fframes::svgr!(<g>{card}{chip("one clear way to do each thing", x + w / 2.0, y + h + 70.0, LIME, LIME_INK, cop, csc)}</g>)));
         }
     }
-    // the loop: the agent slips, the check says where and how, the agent fixes it
     let loop_out = ease_in(prog(t, SUGGEST - 0.5, 0.5));
     let (eop, eoff) = appear(t, SLIPS - 0.3);
     if eop > 0.0 && loop_out < 1.0 {
@@ -260,7 +241,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
         );
         let card = glass("agent-ed", x, y, w, h, 22.0, if t > DONE { prog(t, DONE, 0.3) } else { 0.0 }, "routes/index.html · agent", lines);
         v.push(group(format!("translate({} 0) {}", -110.0 * eoff, bob(t, 0.8, x + w / 2.0, y + h / 2.0)), eop * (1.0 - loop_out), card));
-        // terminal with the real diagnostic, lit part by part
         let (x, y, w, h) = (970.0, 200.0, 800.0, 560.0);
         let mut tl = Vec::new();
         tl.push(code("$ pragma check", x + 40.0, y + 110.0, 22.0, INK, prog(t, SLIPS + 0.2, 0.2)));
@@ -295,7 +275,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
         let card = glass("check", x, y, w, h, 22.0, 0.0, "terminal", all(tl));
         v.push(group(format!("translate({} 0) {}", 110.0 * eoff, bob(t, 2.2, x + w / 2.0, y + h / 2.0)), eop * (1.0 - loop_out), fframes::svgr!(<g>{card}{burst(t, DONE, x + 240.0, y + 448.0, 30.0, 300.0, LIME)}</g>)));
     }
-    // not a suggestion in a prompt: in the binary
     let (sop, ssc) = pop(t, SUGGEST - 0.1, 0.45);
     let sout = ease_in(prog(t, ANY - 0.4, 0.4));
     if sop > 0.0 && sout < 1.0 {
@@ -319,7 +298,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
         );
         v.push(group(format!("{} {}", scale_at(1180.0, 490.0, lerp(1.3, 1.0, ease_expo(prog(t, INBIN, 0.4))) * bsc), shake(t, INBIN + 0.1, 8.0)), bop * (1.0 - sout), fframes::svgr!(<g>{tile}{burst(t, INBIN + 0.1, 1180.0, 490.0, 140.0, 600.0, LIME)}</g>)));
     }
-    // any agent: the same fast, accessible site
     let any_out = ease_in(prog(t, ACCESS + 1.0, 0.5));
     for i in 0..3 {
         let (op, sc) = pop(t, ANY + i as f32 * 0.18, 0.5);
@@ -348,8 +326,6 @@ pub fn scene7<'a>(t: f32) -> Svgr<'a> {
     all(v)
 }
 
-// ---------- scene 8: close ----------
-
 const ASK_PROMPT: &str = "Build my site with pragma";
 
 pub fn scene8<'a>(t: f32) -> Svgr<'a> {
@@ -357,7 +333,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
         return Svgr::empty();
     }
     let mut v: Vec<Svgr> = Vec::new();
-    // logo again, with the tagline
     let up = ease_in_out(prog(t, TRY - 0.5, 0.7));
     let lout = ease_in(prog(t, FINAL - 1.6, 0.5));
     let in_p = prog(t, THATS, 0.5);
@@ -379,7 +354,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
         v.push(group(scale_at(960.0, 680.0, asc), aop * (1.0 - up), text("The speed of plain HTML.", 960.0, 690.0, 56.0, SANS, "800", INK, "middle", 1.0)));
         v.push(group(scale_at(960.0, 770.0, bsc), bop * (1.0 - up), text("Everything you need to scale.", 960.0, 780.0, 56.0, SANS, "800", LIME, "middle", 1.0)));
         let feats = ["components", "reactive state", "one Rust binary", "built-in linter"];
-        // on screen from "the speed of plain HTML" until "deploy it", so they can be read
         let fout = ease_in(prog(t, DEPLOY - 0.4, 0.4));
         for (i, ft) in feats.iter().enumerate() {
             let (fop, fsc) = pop(t, SPEED + 0.9 + i as f32 * 0.35, 0.45);
@@ -387,7 +361,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
         }
     }
     v.push(converge(t, THATS, 690.0, 430.0));
-    // the call to action: the prompt bar from the start comes back
     let (pop_, psc) = pop(t, TRY - 0.1, 0.5);
     let cta_out = ease_in(prog(t, FINAL - 1.6, 0.5));
     if pop_ > 0.0 && cta_out < 1.0 {
@@ -414,7 +387,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
         v.push(group(scale_at(960.0, 290.0, gsc), gop * (1.0 - cta_out), text("Give it a try.", 960.0, 300.0, 64.0, SANS, "800", INK, "middle", 1.0)));
         v.push(group(scale_at(960.0, cy, psc), pop_ * (1.0 - cta_out), bar));
         v.push(burst(t, sent, 960.0, cy, 60.0, 560.0, LIME));
-        // deploy: a pill, then the page lands at once
         let (dop, dsc) = pop(t, DEPLOY - 0.1, 0.4);
         let live = t > DEPLOY + 0.7;
         let pill_w = 260.0;
@@ -445,7 +417,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
             v.push(burst(t, FEEL, 960.0, 710.0, 100.0, 700.0, LIME));
         }
     }
-    // final: black, the last hit, the logo and where to get it
     let fin = prog(t, FINAL, 0.5);
     if t >= FINAL - 1.2 {
         v.push(converge(t, FINAL, 670.0, 470.0));
@@ -469,7 +440,6 @@ pub fn scene8<'a>(t: f32) -> Svgr<'a> {
         v.push(burst(t, FINAL + 0.15, 960.0, 470.0, 100.0, 700.0, INK));
         v.push(rect(0.0, 0.0, W, H, 0.0, LIME, 0.25 * (1.0 - prog(t, FINAL, 0.5))));
     }
-    // flash on "That's pragma"
     if t >= THATS {
         v.push(rect(0.0, 0.0, W, H, 0.0, LIME, 0.18 * (1.0 - prog(t, THATS, 0.5))));
     }

@@ -1,5 +1,4 @@
-//! Accessibility warnings on the expanded page (layout + page + components).
-use crate::html::{Element, Node, Pos};
+use crate::html::{Element, Node, Pos, each_element, warning_at};
 use pragma_diag::Diagnostic;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -16,7 +15,6 @@ struct A11y<'a> {
     h1: bool,
 }
 
-/// Static attribute or bound at runtime by `data-attr-<name>`.
 pub(crate) fn has(e: &Element, name: &str) -> bool {
     e.has(name) || e.has(&format!("data-attr-{name}"))
 }
@@ -36,19 +34,18 @@ fn has_text(nodes: &[Node]) -> bool {
 }
 
 pub(crate) fn collect_labels(nodes: &[Node], out: &mut HashSet<String>) {
-    for n in nodes {
-        if let Node::Element(e) = n {
-            if e.is("label") && let Some(f) = e.value("for") {
-                out.insert(f.to_string());
-            }
-            collect_labels(&e.children, out);
+    each_element(nodes, &mut |e| {
+        if e.is("label")
+            && let Some(f) = e.value("for")
+        {
+            out.insert(f.to_string());
         }
-    }
+    });
 }
 
 impl A11y<'_> {
     fn warn(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        self.out.push(Diagnostic::warning(self.files[pos.file as usize].clone(), pos.line, pos.col, rule, msg));
+        self.out.push(warning_at(self.files, pos, rule, msg));
     }
 
     fn nodes(&mut self, nodes: &[Node], in_label: bool) {

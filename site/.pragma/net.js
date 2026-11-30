@@ -1,8 +1,6 @@
 import { traceHeaders, checkBuild } from './trace.js'
 import { DATA_ID, dataUrl, layoutUrl } from './contract.js'
 
-// Loader data (/_data) and layout data (/_layout): for a route with `load`, or any reactive route
-// when routes/_layout.server.js exists.
 let leaving = false, K, layoutSeq = 0
 
 const parse = t => { try { return JSON.parse(t) } catch { return t || null } }
@@ -27,7 +25,6 @@ export async function load(response) {
   try {
     const res = checkBuild(await response)
     r = parse(await res.text())
-    // The route lost its loader in a newer deploy: the kernel reloads into it (deploys.md).
     if (res.status === 409 && r?.error?.code === 'stale') return K.skew(), null
     if (!res.ok) r = { error: problem(isObject(r) && 'error' in r ? r.error : null, res.status) }
   } catch (e) {
@@ -44,7 +41,7 @@ function settle(p, result) {
   if (result.error) K.log.error('loader failed', { 'url.path': p.url.pathname, 'error.message': result.error.message })
 }
 
-// SSR data is set before the page script runs, so the script sees what the server rendered with.
+// Embedded SSR data settles synchronously: the page script must see what the server rendered with.
 function loadData(p, doc, pending) {
   const embedded = p.route.ssr && doc.getElementById(DATA_ID)
   if (embedded) {
@@ -60,7 +57,6 @@ function loadData(p, doc, pending) {
   })
 }
 
-// `layout` comes from routes/_layout.server.js: on the full page load, then again after each action.
 function loadLayout(pending, doc) {
   const n = ++layoutSeq
   if (!pending) {

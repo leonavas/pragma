@@ -1,4 +1,4 @@
-use crate::html::{self, Element, Node};
+use crate::html::{self, Element, Node, elements, error_at};
 use crate::project::{Project, rel_str};
 use pragma_diag::Diagnostic;
 use serde_json::{Map, Value};
@@ -16,14 +16,12 @@ pub struct Manifests(HashMap<PathBuf, Option<String>>);
 
 impl Manifests {
     pub fn page(&mut self, p: &Project, head: &[Node], out: &mut Vec<Diagnostic>) {
-        let elements: Vec<&Element> = head.iter().filter_map(|n| if let Node::Element(e) = n { Some(e) } else { None }).collect();
+        let elements: Vec<&Element> = elements(head).collect();
         let is_manifest = |e: &Element| e.is("link") && e.value("rel").is_some_and(|r| r.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("manifest")));
         let Some((link, href)) = elements.iter().find(|e| is_manifest(e)).and_then(|e| Some((*e, e.value("href")?))) else { return };
         let Some(file) = public_file(Path::new(""), href) else { return };
-        let at = |e: &Element| (p.files[e.pos.file as usize].clone(), e.pos.line, e.pos.col);
-        let (lf, ll, lc) = at(link);
         if !p.root.join(&file).is_file() {
-            out.push(Diagnostic::error(lf, ll, lc, MANIFEST, format!("the manifest {href} is not in public/: add {} or fix the href", rel_str(&file))));
+            out.push(error_at(&p.files, link.pos, MANIFEST, format!("the manifest {href} is not in public/: add {} or fix the href", rel_str(&file))));
             return;
         }
         let theme = self.0.entry(file.clone()).or_insert_with(|| validate(&p.root, &file, out)).clone();
@@ -31,12 +29,11 @@ impl Manifests {
         match (meta, theme) {
             (None, theme) => {
                 let color = theme.map(|c| format!("content=\"{c}\"")).unwrap_or_else(|| "content=\"#…\"".into());
-                out.push(Diagnostic::error(lf, ll, lc, THEME_COLOR, format!("an installable app needs <meta name=\"theme-color\" {color}> in the layout <head> (it colors the title bar)")));
+                out.push(error_at(&p.files, link.pos, THEME_COLOR, format!("an installable app needs <meta name=\"theme-color\" {color}> in the layout <head> (it colors the title bar)")));
             }
             (Some(m), Some(theme)) => {
                 if let Some(content) = m.value("content").filter(|c| !c.contains('{') && !c.trim().eq_ignore_ascii_case(theme.trim())) {
-                    let (mf, ml, mc) = at(m);
-                    out.push(Diagnostic::error(mf, ml, mc, THEME_COLOR, format!("theme-color \"{content}\" differs from \"theme_color\": \"{theme}\" in {}; use the same color in both", rel_str(&file))));
+                    out.push(error_at(&p.files, m.pos, THEME_COLOR, format!("theme-color \"{content}\" differs from \"theme_color\": \"{theme}\" in {}; use the same color in both", rel_str(&file))));
                 }
             }
             (Some(_), None) => {}
@@ -48,7 +45,7 @@ fn public_file(base: &Path, url: &str) -> Option<PathBuf> {
     if url.contains("://") || url.starts_with("//") || url.starts_with("data:") || url.contains('{') {
         return None;
     }
-    let url = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    let url = crate::split_query(url).0;
     let path = match url.strip_prefix('/') {
         Some(abs) => PathBuf::from(abs),
         None => base.join(url.trim_start_matches("./")),

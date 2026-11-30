@@ -1,4 +1,3 @@
-//! App discovery (SPEC §2): routes, layout, 404, components, modules, stores and config.
 use crate::directive;
 use pragma_jslint::legacy;
 use crate::html::{self, Node, Pos};
@@ -12,7 +11,6 @@ pub struct Config {
     pub name: String,
     pub lang: String,
     pub webmcp: bool,
-    /// What a tab shows when it must reload for a new deploy: `popup` (default), `event`, `off`.
     pub update: String,
 }
 
@@ -20,17 +18,13 @@ pub struct Config {
 pub struct Page {
     pub html: u32,
     pub pattern: String,
-    /// Output name, without extension: `index`, `shop/[id]`.
     pub out_name: String,
-    /// Folder (relative to the root) where component resolution starts.
     pub dir: PathBuf,
-    /// `x.js` or the `<script>` of `x.html` (see `Project::embedded`).
     pub module: Option<PathBuf>,
     pub css: Option<PathBuf>,
     pub server: Option<PathBuf>,
 }
 
-/// A `.server.js` without a sibling `.html`: uppercase method handlers that return a `Response`.
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     pub pattern: String,
@@ -40,46 +34,33 @@ pub struct Endpoint {
 #[derive(Debug, Clone)]
 pub struct Component {
     pub name: String,
-    /// `data-c` value: the name for `lib/components` (global), `<name>-<folder hash>` for a
-    /// `routes/**/_components` one, so same-named private components never share CSS or state.
     pub id: String,
     pub html: u32,
     pub dir: PathBuf,
     pub module: Option<PathBuf>,
     pub css: Option<PathBuf>,
-    /// Folder where lookups for the components this one uses start.
     pub scope: PathBuf,
 }
 
 pub struct Project {
     pub root: PathBuf,
-    /// Files with an id (used in `Pos.file`), relative to the root.
     pub files: Vec<PathBuf>,
     pub sources: Vec<String>,
     pub trees: Vec<Vec<Node>>,
     pub config: Config,
-    /// `routes/_layout.html`; a bare `<main data-page><slot></slot></main>` when it is missing (an error).
     pub layout: u32,
     pub nested_layouts: HashMap<PathBuf, u32>,
     pub not_found: Option<Page>,
     pub pages: Vec<Page>,
     pub endpoints: Vec<Endpoint>,
-    /// `routes/_middleware.server.js`: `handle` runs before every request.
     pub middleware: Option<PathBuf>,
-    /// `routes/_layout.server.js`: `load` gives `layout` on the full page load and after each action.
     pub layout_server: Option<PathBuf>,
-    /// Component folder (`routes/x/_components` or `lib/components`) -> name -> component.
     pub components: HashMap<PathBuf, BTreeMap<String, Component>>,
     pub stores: BTreeMap<String, PathBuf>,
     pub theme_css: Option<String>,
-    /// All .js/.mjs files, the framework's included, relative.
     pub js_files: Vec<PathBuf>,
-    /// `<script>` / `<style>` of a page or component `.html`, under the path the separate file would
-    /// have (`routes/x.js`, `lib/components/x/x.css`) -> (code padded with blank lines so lines and
-    /// columns match the `.html`, the `.html`).
     pub embedded: HashMap<PathBuf, (String, PathBuf)>,
     pub public_files: Vec<PathBuf>,
-    /// Folder of the framework runtime: `.pragma`, or `core` in apps made before it moved.
     pub framework: PathBuf,
     pub diags: Vec<Diagnostic>,
 }
@@ -111,6 +92,10 @@ pub fn comment_positions(src: &str, open: &str) -> Vec<(u32, u32)> {
     src.match_indices(open).map(|(i, _)| lines.pos(src, i, 0)).map(|p| (p.line, p.col)).collect()
 }
 
+fn in_private(path: &Path) -> bool {
+    path.components().skip(1).any(|c| c.as_os_str().to_string_lossy().starts_with('_'))
+}
+
 fn is_ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -121,8 +106,7 @@ impl Project {
     }
 
     pub fn err_at(&mut self, pos: Pos, rule: &'static str, msg: impl Into<String>) {
-        let file = self.files[pos.file as usize].clone();
-        self.diags.push(Diagnostic::error(file, pos.line, pos.col, rule, msg));
+        self.diags.push(html::error_at(&self.files, pos, rule, msg));
     }
 
     pub fn read(&self, rel: &Path) -> Option<String> {
@@ -132,13 +116,10 @@ impl Project {
         fs::read_to_string(self.root.join(rel)).ok()
     }
 
-    /// The file a diagnostic about `rel` belongs to: the `.html` for an embedded script or style.
     pub fn origin<'a>(&'a self, rel: &'a Path) -> &'a Path {
         self.embedded.get(rel).map_or(rel, |(_, html)| html.as_path())
     }
 
-    /// Takes the top-level `<script>` and `<style>` out of a page or component `.html`. Returns the
-    /// module and CSS paths (the separate files or the embedded code).
     fn extract(&mut self, id: u32, js: PathBuf, css: PathBuf, all: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
         let html = self.files[id as usize].clone();
         let page = html.starts_with("routes") && !html.components().any(|c| c.as_os_str() == "_components");
@@ -350,9 +331,7 @@ impl Project {
             let cid = if global {
                 name.clone()
             } else {
-                let mut h = crate::hash::Fnv::new();
-                h.write(rel_str(&dir).as_bytes());
-                format!("{name}-{}", &crate::hash::short_hash(h.finish())[..6])
+                format!("{name}-{}", &crate::hash::short_hash(crate::hash::fnv(rel_str(&dir).as_bytes()))[..6])
             };
             let c = Component { name: name.clone(), id: cid, html: id, dir: dir.clone(), module, css, scope };
             self.components.entry(base).or_default().insert(name, c);
@@ -367,7 +346,6 @@ impl Project {
             if !s.starts_with("routes/") {
                 continue;
             }
-            let in_private = f.components().skip(1).any(|c| c.as_os_str().to_string_lossy().starts_with('_'));
             let file_name = f.file_name().unwrap().to_string_lossy().to_string();
             if s == "routes/_layout.html" {
                 layout = Some(self.add_html(f.clone()));
@@ -385,12 +363,11 @@ impl Project {
             if s == "routes/_404.js" || s == "routes/_404.server.js" {
                 continue;
             }
-            if in_private {
+            if in_private(f) {
                 if f.ancestors().any(|a| a.file_name().is_some_and(|n| n == "_components")) {
                     continue;
                 }
-                let parent_private = f.parent().is_some_and(|p| p.components().skip(1).any(|c| c.as_os_str().to_string_lossy().starts_with('_')));
-                if file_name == "_layout.html" && !parent_private {
+                if file_name == "_layout.html" && !f.parent().is_some_and(in_private) {
                     let id = self.add_html(f.clone());
                     self.nested_layouts.insert(f.parent().unwrap().to_path_buf(), id);
                 } else if file_name == "_middleware.server.js" {
@@ -454,8 +431,6 @@ impl Project {
         self.endpoints.sort_by(|a, b| route_order(&a.pattern, &b.pattern));
     }
 
-    /// URL pattern of a page or endpoint file (`routes/shop/[id].html` -> `/shop/:id`), or `None`
-    /// after reporting a bad param or a route another file already serves.
     fn claim_route(&mut self, f: &Path, stem: &str, seen: &mut BTreeMap<String, PathBuf>) -> Option<String> {
         let rel = f.strip_prefix("routes").unwrap();
         let mut segs: Vec<String> = rel.parent().into_iter().flat_map(|p| p.components()).map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
@@ -529,12 +504,15 @@ impl Project {
         self.component_search(start, local).iter().find_map(|d| self.components.get(d).and_then(|m| m.get(name)))
     }
 
+    pub fn all_pages(&self) -> impl Iterator<Item = &Page> {
+        self.pages.iter().chain(&self.not_found)
+    }
+
     pub fn all_components(&self) -> impl Iterator<Item = &Component> {
         self.components.values().flat_map(|m| m.values())
     }
 }
 
-/// Static beats param, segment by segment.
 pub fn route_order(a: &str, b: &str) -> std::cmp::Ordering {
     let sa: Vec<&str> = a.split('/').collect();
     let sb: Vec<&str> = b.split('/').collect();

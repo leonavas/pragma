@@ -1,6 +1,5 @@
 import { H, L, RD, ctx, visit, clone, of, sib, get, waitsForCss } from './dom.js'
 
-// <if> / <else-if> / <else>, and <empty> after a <for>: the body sits right after its anchor.
 function branch(t, d, s, last, id) {
   const chained = d.t > 2 && last, on = !chained && (d.t === 3 || !get(s, d.p) === !!d.n)
   let n = sib(t)

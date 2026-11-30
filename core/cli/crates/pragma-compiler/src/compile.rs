@@ -1,13 +1,10 @@
-//! Output: final HTML and compiled ops for SSR (SPEC §3 "Compiled format").
 use crate::directive::{self, Dir};
 use crate::html::{Attr, Element, Node, VOID, push_attr};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Levels of a component that renders itself that the server renders; deeper ones render on the client.
 pub const SSR_SELF_DEPTH: usize = 12;
-/// Self calls the server renders per page at most (a component that calls itself twice doubles per level).
 pub const SSR_SELF_CALLS: usize = 64;
 
 pub fn write_nodes(nodes: &[Node], out: &mut String, compact: bool) {
@@ -26,24 +23,18 @@ pub fn write_nodes(nodes: &[Node], out: &mut String, compact: bool) {
     }
 }
 
-/// `#interp` → `<!--{-->text<!--}-->`: its path and slot level are a MARK binding of the parent's
-/// descriptor (kernel-per-route §5).
 const INTERP_OPEN: &str = "<!--{-->";
 const INTERP_CLOSE: &str = "<!--}-->";
 
-/// Internal attribute of a JS-only control (kernel-per-route §6), written as `disabled`.
 pub const BUILD_DISABLED: &str = "#disabled";
-/// Descriptor id of an element or block anchor (kernel-per-route §5.2).
 pub const DESC: &str = "data-b";
 
-/// Attributes that leave the body HTML for the element's descriptor (kernel-per-route §5.2).
 pub fn moves_to_descriptor(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     matches!(n.as_str(), "data-text" | "data-show" | "data-model" | "data-slot" | "data-self")
         || ["data-attr-", "data-var-", "data-class-", "data-on-", "data-with-", "data-prop-"].iter().any(|p| n.starts_with(p))
 }
 
-/// Whether the body HTML writes `a`: an element with a descriptor drops the attributes it took.
 fn written(e: &Element, a: &Attr) -> bool {
     !(e.has(DESC) && moves_to_descriptor(&a.name))
 }
@@ -66,8 +57,7 @@ fn open_tag(out: &mut String, e: &Element) {
     out.push('>');
 }
 
-/// A value inside an anchor comment: bytes outside `[A-Za-z0-9_$.!]` are percent-encoded, so no
-/// value can end the comment (`-->`, `--!>`) or split its fields.
+// Percent-encoded so no value can end the comment (`-->`, `--!>`) or split its fields.
 fn anchor_value(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     for b in v.bytes() {
@@ -80,9 +70,6 @@ fn anchor_value(v: &str) -> String {
     out
 }
 
-/// Block anchor: `<!--p:<id>-->` with its descriptor id (kernel-per-route §5.2). Without one (the
-/// tree before `kernel::describe`): `<!--p:<kind>[slot] <tid>[ <value>…]-->` with kind `if`/`elif`
-/// (`[!]path`), `else`, `for` (`var path key`) or `empty`.
 pub fn anchor(e: &Element) -> Option<String> {
     if directive::is_block(e)
         && let Some(id) = e.value(DESC)
@@ -143,10 +130,6 @@ pub fn write_element(e: &Element, out: &mut String, compact: bool) {
     out.push('>');
 }
 
-/// Moves every block body out of the page: the block stays as an empty anchor whose `data-tid` is a
-/// short id (`<prefix><base36>`, equal bodies share one): `l` in the layout, `t` inside `<main
-/// data-page>`. Returns one `<template data-tpl="<tid>">` per body and the `<template data-def>` of
-/// self calls, which leave the page for the route entry (`R.t`, `R.d`).
 pub fn hoist(body: &mut Vec<Node>) -> Vec<Element> {
     hoist_with(body, 'l')
 }
@@ -160,7 +143,6 @@ fn hoist_with(nodes: &mut Vec<Node>, prefix: char) -> Vec<Element> {
         match &nodes[i] {
             Node::Element(e) if e.is("template") && e.has("data-def") => {
                 let Node::Element(mut def) = nodes.remove(i) else { unreachable!() };
-                // the region it comes from: the prefix of its descriptor ids
                 def.attrs.push(Attr { name: "data-r".into(), value: Some(prefix.to_string()), pos: def.pos });
                 out.push(def);
             }
@@ -199,8 +181,6 @@ impl Hoisted {
     }
 }
 
-/// `foreign`: inside `<svg>`/`<math>` (outside `<foreignObject>`), where the runtime parses a body
-/// in that namespace; its bodies never share an id with HTML ones.
 fn hoist_nodes(nodes: &mut [Node], h: &mut Hoisted, foreign: bool) {
     for n in nodes {
         let Node::Element(e) = n else { continue };
@@ -249,18 +229,15 @@ fn js_string(v: &str) -> String {
 fn js_object(entries: &[(String, String)]) -> String {
     let fields: Vec<String> = entries
         .iter()
-        .map(|(k, v)| {
-            let bare = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
-            format!("{}:{}", if bare { k.clone() } else { js_string(k) }, js_string(v))
-        })
+        .map(|(k, v)| format!("{}:{}", if directive::is_ident(k) { k.clone() } else { js_string(k) }, js_string(v)))
         .collect();
     format!("{{{}}}", fields.join(","))
 }
 
-/// The route's bodies: `R.t` (`<tid>` → block body) and `R.d` (`<data-c id>` → self-call root;
-/// the first one wins when the layout and the page both define it).
-pub fn body_tables(bodies: &[Element], compact: bool) -> (Vec<(String, String)>, Vec<(String, String)>) {
-    let (mut tpls, mut defs): (Vec<(String, String)>, Vec<(String, String)>) = (Vec::new(), Vec::new());
+pub type BodyTable = Vec<(String, String)>;
+
+pub fn body_tables(bodies: &[Element], compact: bool) -> (BodyTable, BodyTable) {
+    let (mut tpls, mut defs) = (BodyTable::new(), BodyTable::new());
     for t in bodies {
         let mut html = String::new();
         for c in t.element_children() {
@@ -277,7 +254,6 @@ pub fn body_tables(bodies: &[Element], compact: bool) -> (Vec<(String, String)>,
     (tpls, defs)
 }
 
-/// `body_tables` as a module (`export default` the block bodies, `export const d` the self calls).
 #[cfg(test)]
 pub fn template_module(bodies: &[Element], compact: bool) -> String {
     let (tpls, defs) = body_tables(bodies, compact);
@@ -309,7 +285,6 @@ fn server_path(p: &str, vars: &[String]) -> bool {
 
 struct Ctx<'s> {
     scripted: &'s BTreeSet<String>,
-    /// A route with no JS: the html carries no directive, anchor or marker.
     bare: bool,
     defs: BTreeMap<String, Element>,
     tpls: HashMap<String, Element>,
@@ -330,7 +305,6 @@ impl Ctx<'_> {
 
 struct Ops<'s> {
     ops: Vec<Value>,
-    /// Ops up to this index cannot receive concatenated html.
     sealed: usize,
     ctx: &'s Ctx<'s>,
 }
@@ -357,16 +331,18 @@ impl<'s> Ops<'s> {
     fn op(&mut self, v: Value) {
         self.ops.push(v);
     }
+
+    fn element(&mut self, e: &Element) {
+        let mut s = String::new();
+        write_element(e, &mut s, false);
+        self.html(&s);
+    }
 }
 
-/// SSR ops of the page content. `scripted`: `data-c` ids of components with a script, whose root
-/// becomes a `comp` op (the server renders it in its own instance scope when it can run it).
-/// `bodies`: what `hoist` moved out (block bodies by tid, self-call bodies by `data-c` id).
 pub fn ops(nodes: &[Node], scripted: &BTreeSet<String>, bodies: &[Element]) -> Value {
     ops_with(nodes, scripted, bodies, false)
 }
 
-/// SSR ops of the whole body of a route that ships no JS (`kernel::server_only`).
 pub fn bare_ops(nodes: &[Node], bodies: &[Element]) -> Value {
     ops_with(nodes, &BTreeSet::new(), bodies, true)
 }
@@ -402,7 +378,6 @@ fn push_slotted(o: &mut Ops, slot: Option<u32>, op: Value) {
 }
 
 fn nodes_ops(nodes: &[Node], o: &mut Ops, vars: &mut Vec<String>, compact: bool) {
-    // tid of the if/for that opens the chain; None when the server does not decide the chain (left to the client).
     let mut chain: Option<String> = None;
     for n in nodes {
         match n {
@@ -416,9 +391,7 @@ fn nodes_ops(nodes: &[Node], o: &mut Ops, vars: &mut Vec<String>, compact: bool)
             Node::Comment => {}
             Node::Element(e) if directive::is_block(e) => {
                 if !o.ctx.bare {
-                    let mut s = String::new();
-                    write_element(e, &mut s, false);
-                    o.html(&s);
+                    o.element(e);
                 }
                 let tid = e.value("data-tid").unwrap_or("").to_string();
                 let (slot, ctx) = (slot_of(e), o.ctx);
@@ -459,8 +432,6 @@ fn nodes_ops(nodes: &[Node], o: &mut Ops, vars: &mut Vec<String>, compact: bool)
     }
 }
 
-/// Slot content (`slot` op) is evaluated outside; inside it, the root of a component with a
-/// script opens its instance scope (`comp` op, with its props: text or a path outside).
 fn element_ops(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
     if let Some(call) = o.ctx.self_call(e) {
         o.ctx.depth.set(o.ctx.depth.get() + 1);
@@ -469,9 +440,7 @@ fn element_ops(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
         return;
     }
     if e.has("data-self") && e.children.is_empty() {
-        let mut s = String::new();
-        write_element(e, &mut s, false);
-        return o.html(&s);
+        return o.element(e);
     }
     let Some(n) = slot_of(e) else { return component_ops(e, o, vars, seal) };
     let mut inner = Ops::new(o.ctx);
@@ -533,7 +502,6 @@ fn element_body(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
         }
         match d {
             Dir::Text => text = Some(p.to_string()),
-            // a build-disabled control: the kernel enables it, then applies the binding (§6)
             Dir::Attr(n) if n == "disabled" && e.has(BUILD_DISABLED) => {}
             Dir::Attr(n) => attrs.push((n.to_string(), p.to_string())),
             Dir::Class(n) => classes.push(json!([n, p, neg])),
@@ -574,9 +542,7 @@ fn element_body(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
         Some(p) => o.op(json!(["text", p])),
         None if lname == "template" => {
             for c in e.element_children() {
-                let mut s = String::new();
-                write_element(c, &mut s, false);
-                o.html(&s);
+                o.element(c);
             }
         }
         None => nodes_ops(&e.children, o, vars, false),
@@ -584,7 +550,6 @@ fn element_body(e: &Element, o: &mut Ops, vars: &mut Vec<String>, seal: bool) {
     o.html(&format!("</{}>", e.name));
 }
 
-/// `html` with the tid of every block anchor written as `*`.
 #[cfg(test)]
 pub(crate) fn without_ids(html: &str) -> String {
     let mut out = String::new();
@@ -605,8 +570,6 @@ mod tests {
     use super::*;
     use crate::html::parse;
 
-    /// Ops of `src` after hoist, as render.js reads them: adjacent `html` ops joined and every tid
-    /// written as `*` (anchor-to-op ids are checked in `hoisted_ids_tie_anchors_ops_and_bodies`).
     fn ops_of(src: &str, scripted: &[&str]) -> Value {
         let (mut nodes, errors) = parse(src, 0);
         assert!(errors.is_empty());

@@ -1,4 +1,5 @@
-//! HTML dialect parser: strict (every non-void tag closes), with a position on each node.
+use pragma_diag::Diagnostic;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Pos {
@@ -61,14 +62,32 @@ impl Element {
     }
 
     pub fn element_children(&self) -> impl Iterator<Item = &Element> {
-        self.children.iter().filter_map(|n| match n {
-            Node::Element(e) => Some(e),
-            _ => None,
-        })
+        elements(&self.children)
     }
 }
 
-/// Line and column of a byte offset, both from 1; a column counts characters, not bytes.
+pub fn elements(nodes: &[Node]) -> impl Iterator<Item = &Element> {
+    nodes.iter().filter_map(|n| match n {
+        Node::Element(e) => Some(e),
+        _ => None,
+    })
+}
+
+pub fn each_element<'a>(nodes: &'a [Node], f: &mut impl FnMut(&'a Element)) {
+    for e in elements(nodes) {
+        f(e);
+        each_element(&e.children, f);
+    }
+}
+
+pub fn error_at(files: &[PathBuf], pos: Pos, rule: &'static str, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(files[pos.file as usize].clone(), pos.line, pos.col, rule, msg)
+}
+
+pub fn warning_at(files: &[PathBuf], pos: Pos, rule: &'static str, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::warning(files[pos.file as usize].clone(), pos.line, pos.col, rule, msg)
+}
+
 pub struct LineIndex {
     starts: Vec<usize>,
 }
@@ -94,7 +113,6 @@ pub fn line_col(src: &str, offset: usize) -> (u32, u32) {
 }
 
 impl Pos {
-    /// Position of byte `offset` of `text`, a text that starts at `self`.
     pub fn advance(self, text: &str, offset: usize) -> Pos {
         let (line, col) = line_col(text, offset);
         if line == 1 { Pos { col: self.col + col - 1, ..self } } else { Pos { line: self.line + line - 1, col, ..self } }

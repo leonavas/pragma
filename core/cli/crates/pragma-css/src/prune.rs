@@ -1,10 +1,7 @@
-//! Route-level CSS trimming: theme rules that cannot match a route's markup, and the fonts it uses.
-
-use crate::scan::{at_name, block_end, block_end_with, compounds, find_top, split_top, strip_comments, top_level, var_names};
+use crate::scan::{Item, at_name, block_end, block_end_with, compounds, find_top, items, split_top, strip_comments, top_level, var_names};
 use crate::scope::{NESTING, OWNED, OWNED_END};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// Element names and classes a route's markup can have (static classes and `.x` toggles).
 #[derive(Debug, Default, Clone)]
 pub struct Markup {
     pub tags: HashSet<String>,
@@ -13,51 +10,17 @@ pub struct Markup {
 
 const ALWAYS_PRESENT: &[&str] = &["html", "body", "head"];
 
-enum Item<'a> {
-    Text(&'a str),
-    Statement(&'a str),
-    Block { prelude: &'a str, body: &'a str },
-}
-
-fn items(css: &str) -> Vec<Item<'_>> {
-    let mut out = Vec::new();
-    let mut rest = css;
-    while !rest.is_empty() {
-        let ws = rest.len() - rest.trim_start().len();
-        if ws > 0 {
-            out.push(Item::Text(&rest[..ws]));
-            rest = &rest[ws..];
-            continue;
-        }
-        let Some(open) = find_top(rest, &['{', ';']) else {
-            out.push(Item::Text(rest));
-            break;
-        };
-        if rest.as_bytes()[open] == b';' {
-            out.push(Item::Statement(&rest[..=open]));
-            rest = &rest[open + 1..];
-            continue;
-        }
-        let close = block_end(rest, open);
-        out.push(Item::Block { prelude: &rest[..open], body: &rest[open + 1..close.min(rest.len())] });
-        rest = &rest[(close + 1).min(rest.len())..];
-    }
-    out
-}
-
 fn at_param(prelude: &str) -> &str {
     let t = prelude.trim_start().trim_start_matches('@');
     t.find(char::is_whitespace).map_or("", |i| t[i..].trim())
 }
 
-/// Keeps every block for which `keep(prelude, body)` is true; style rules inside `@media`,
-/// `@supports`, `@layer`… are filtered one by one and an emptied group is dropped.
 fn filter(css: &str, keep: &mut dyn FnMut(&str, &str) -> bool) -> String {
     let mut out = String::with_capacity(css.len());
     for item in items(css) {
         match item {
             Item::Text(t) | Item::Statement(t) => out.push_str(t),
-            Item::Block { prelude, body } => {
+            Item::Block { prelude, body, .. } => {
                 if at_name(prelude).is_some_and(|n| NESTING.contains(&n.as_str())) {
                     let inner = filter(body, keep);
                     if !inner.trim().is_empty() {
@@ -78,10 +41,9 @@ fn filter(css: &str, keep: &mut dyn FnMut(&str, &str) -> bool) -> String {
     out
 }
 
-/// Calls `f(selector_list, declarations)` for each style rule, inside grouping at-rules too.
 fn each_rule(css: &str, f: &mut dyn FnMut(&str, &str)) {
     for item in items(css) {
-        if let Item::Block { prelude, body } = item {
+        if let Item::Block { prelude, body, .. } = item {
             match at_name(prelude) {
                 Some(n) if NESTING.contains(&n.as_str()) => each_rule(body, f),
                 Some(_) => {}
@@ -91,7 +53,6 @@ fn each_rule(css: &str, f: &mut dyn FnMut(&str, &str)) {
     }
 }
 
-/// Top-level declarations of a rule body (nested rules are skipped).
 fn declarations(body: &str) -> Vec<(String, &str)> {
     let mut out = Vec::new();
     let mut rest = body;
@@ -117,14 +78,10 @@ fn push_decl<'a>(decl: &'a str, out: &mut Vec<(String, &'a str)>) {
     }
 }
 
-/// A selector with nesting (`&`) or a namespace (`|`) is not read: it can match any element.
 fn matches_any_element(selector: &str) -> bool {
     selector.contains(['&', '|'])
 }
 
-/// Whether a selector (one item of a list) can match an element of `markup`: each compound outside
-/// `:is()`, `:not()`, `[…]` and the like needs its element name and all its classes in the markup.
-/// Attributes, ids and pseudo-classes never rule a selector out.
 fn may_match(selector: &str, markup: &Markup) -> bool {
     let s = selector.trim();
     if matches_any_element(s) {
@@ -133,28 +90,37 @@ fn may_match(selector: &str, markup: &Markup) -> bool {
     compounds(s).into_iter().all(|(start, end)| compound_may_match(&s[start..end], markup))
 }
 
+fn tag(compound: &str) -> (Option<String>, usize) {
+    let len = compound.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(compound.len());
+    let tag = compound.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| compound[..len].to_ascii_lowercase());
+    (tag, len)
+}
+
+fn parenthesized(compound: &str, at: usize) -> (&str, usize) {
+    let open = at + compound[at..].find('(').unwrap();
+    let close = open + 1 + block_end_with(&compound[open + 1..], '(', ')');
+    (&compound[open + 1..close.min(compound.len())], close + 1)
+}
+
 fn compound_may_match(compound: &str, markup: &Markup) -> bool {
-    let b = compound.as_bytes();
-    let tag_len = compound.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(b.len());
-    if tag_len > 0 && b[0].is_ascii_alphabetic() {
-        let tag = compound[..tag_len].to_ascii_lowercase();
-        if !ALWAYS_PRESENT.contains(&tag.as_str()) && !markup.tags.contains(&tag) {
-            return false;
-        }
+    let (tag, mut resume) = tag(compound);
+    if let Some(tag) = tag
+        && !ALWAYS_PRESENT.contains(&tag.as_str())
+        && !markup.tags.contains(&tag)
+    {
+        return false;
     }
-    let mut resume = tag_len;
     for (i, c) in top_level(compound) {
         if i < resume {
             continue;
         }
         match c {
             b':' if compound[i..].starts_with(":is(") || compound[i..].starts_with(":where(") => {
-                let open = i + compound[i..].find('(').unwrap();
-                let close = open + 1 + block_end_with(&compound[open + 1..], '(', ')');
-                if !split_top(&compound[open + 1..close.min(b.len())], ',').iter().any(|s| may_match(s, markup)) {
+                let (inner, next) = parenthesized(compound, i);
+                if !split_top(inner, ',').iter().any(|s| may_match(s, markup)) {
                     return false;
                 }
-                resume = close + 1;
+                resume = next;
             }
             b'.' => {
                 let (class, len) = ident(&compound[i + 1..]);
@@ -169,7 +135,6 @@ fn compound_may_match(compound: &str, markup: &Markup) -> bool {
     true
 }
 
-/// Unescaped CSS identifier at the start of `s`, and its length in `s`.
 fn ident(s: &str) -> (String, usize) {
     let mut out = String::new();
     let mut chars = s.char_indices().peekable();
@@ -214,9 +179,6 @@ fn has_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// The theme CSS a route needs: style rules whose selectors may match `markup` (see [`may_match`]),
-/// every other at-rule, and `@keyframes` / `@font-face` only when the kept CSS or `route_css` (the
-/// route's component, page and utility CSS) names them.
 pub fn prune_theme(theme_css: &str, markup: &Markup, route_css: &str) -> String {
     let css = strip_comments(theme_css);
     let rules = filter(&css, &mut |prelude, _| at_name(prelude).is_some() || split_top(prelude, ',').iter().any(|s| may_match(s, markup)));
@@ -230,9 +192,6 @@ pub fn prune_theme(theme_css: &str, markup: &Markup, route_css: &str) -> String 
     })
 }
 
-/// Scoped page or component CSS without the rules whose own-element compound (the one with
-/// [`OWNED`]) needs an element name or class the route's markup lacks.
-/// Other compounds may be outside the owner (`:global(…)`, ancestors), so they never drop a rule.
 pub fn prune_scoped(css: &str, markup: &Markup) -> String {
     let css = strip_comments(css);
     filter(&css, &mut |prelude, _| {
@@ -244,21 +203,18 @@ pub fn prune_scoped(css: &str, markup: &Markup) -> String {
     })
 }
 
-/// Consecutive ranges of a minified stylesheet, in cascade order. A rule can wait only if
-/// every selector requires an absent component's scope. Ignore markers nested inside :not(),
-/// :is(), attribute strings, etc. Global rules and definitions stay available at first paint.
 pub fn paint_ranges<'a>(css: &'a str, absent: &HashSet<String>) -> Vec<(bool, &'a str)> {
     fn cold(prelude: &str, body: &str, absent: &HashSet<String>) -> bool {
         if let Some(name) = at_name(prelude) {
             return matches!(name.as_str(), "media" | "supports" | "container") && items(body).into_iter().all(|item| match item {
                 Item::Text(s) => s.trim().is_empty(),
-                Item::Block { prelude, body } => cold(prelude, body, absent),
+                Item::Block { prelude, body, .. } => cold(prelude, body, absent),
                 Item::Statement(_) => false,
             });
         }
         split_top(prelude, ',').into_iter().all(|selector| {
             top_level(selector).any(|(i, c)| {
-                c == b':' && selector[i..].strip_prefix(":where([data-s~=").and_then(|s| s.split_once("])"))
+                c == b':' && selector[i..].strip_prefix(OWNED).and_then(|s| s.split_once(OWNED_END))
                     .is_some_and(|(token, _)| absent.contains(token.trim_matches('"')))
             })
         })
@@ -268,7 +224,7 @@ pub fn paint_ranges<'a>(css: &'a str, absent: &HashSet<String>) -> Vec<(bool, &'
     let mut end = 0;
     for item in items(css) {
         let (late, len) = match item {
-            Item::Block { prelude, body } => (cold(prelude, body, absent), prelude.len() + body.len() + 2),
+            Item::Block { prelude, body, .. } => (cold(prelude, body, absent), prelude.len() + body.len() + 2),
             Item::Statement(s) | Item::Text(s) => (false, s.len()),
         };
         end += len;
@@ -286,9 +242,6 @@ pub fn paint_ranges<'a>(css: &'a str, absent: &HashSet<String>) -> Vec<(bool, &'
     }).collect()
 }
 
-/// What a compound of scoped CSS needs from an element: its name, its classes, and one alternative
-/// of each `:is()`/`:where()` (outside other parentheses and brackets). An empty one matches any
-/// element.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnCompound {
     pub tag: Option<String>,
@@ -305,8 +258,6 @@ impl OwnCompound {
         self.tag.is_none() && self.classes.is_empty() && self.any_of.is_empty()
     }
 
-    /// Whether an element pragma did not write (`<html>`, `<body>`, or one with a name or class
-    /// the page's markup lacks) can match.
     fn may_be_outside(&self, markup: &Markup) -> bool {
         match self.tag.as_deref().map(str::to_ascii_lowercase) {
             Some(tag) => ALWAYS_PRESENT.contains(&tag.as_str()) || !markup.tags.contains(&tag),
@@ -315,17 +266,13 @@ impl OwnCompound {
     }
 }
 
-/// An element above the one being checked: one pragma wrote, or an unknown one (the body of a
-/// component that renders itself is cloned under any element).
 #[derive(Debug, Clone)]
 pub enum Ancestor {
     Element { tag: String, classes: Vec<String> },
     Unknown,
 }
 
-/// A scoped selector seen from the element that holds the token: its own-element compound and the
-/// compounds above it, nearest first. Sibling compounds (`+`, `~`) are left out and `>` counts as
-/// any ancestor, so the check can only say yes too often.
+/// Must only over-match (`+`/`~` dropped, `>` as any ancestor): a false no drops needed CSS.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnSelector {
     pub own: OwnCompound,
@@ -333,8 +280,6 @@ pub struct OwnSelector {
 }
 
 impl OwnSelector {
-    /// Whether an element (`tag`, every class it can have) under `ancestors` (outermost first) can
-    /// match. `<html>`, `<body>` and elements pragma did not write may be above all of them.
     pub fn may_match(&self, tag: &str, classes: &[String], ancestors: &[Ancestor], markup: &Markup) -> bool {
         if !self.own.matches(tag, &|c| classes.iter().any(|x| x == c)) {
             return false;
@@ -355,8 +300,6 @@ impl OwnSelector {
     }
 }
 
-/// The own-element selectors (those holding [`OWNED`]) of every style rule in scoped CSS. A selector
-/// with nesting (`&`) or a namespace (`|`) can match any element.
 pub fn own_selectors(css: &str) -> BTreeSet<OwnSelector> {
     let mut out = BTreeSet::new();
     each_rule(&strip_comments(css), &mut |prelude, _| {
@@ -375,9 +318,6 @@ pub fn own_selectors(css: &str) -> BTreeSet<OwnSelector> {
     out
 }
 
-/// The own-element compound of each scoped selector in `css`, with the selector as written (the
-/// scope [`OWNED`] taken out, its subject in `:global(…)` as the fix) and its offset in `css`.
-/// Selectors with nesting (`&`) or a namespace (`|`) are left out: they can match any element.
 pub fn scoped_subjects(css: &str) -> Vec<ScopedSubject> {
     let mut out = Vec::new();
     each_rule(css, &mut |prelude, _| {
@@ -396,14 +336,17 @@ pub fn scoped_subjects(css: &str) -> Vec<ScopedSubject> {
                 own: own_compound(&bare),
                 selector: format!("{}{bare}{}", &sel[..start], &sel[end..]),
                 global: format!("{}:global({bare}){}", &sel[..start], &sel[end..]),
-                offset: sel.as_ptr() as usize - css.as_ptr() as usize,
+                offset: offset_in(css, sel),
             });
         }
     });
     out
 }
 
-/// A scoped selector seen from its subject: see [`scoped_subjects`].
+fn offset_in(css: &str, part: &str) -> usize {
+    part.as_ptr() as usize - css.as_ptr() as usize
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedSubject {
     pub own: OwnCompound,
@@ -413,25 +356,21 @@ pub struct ScopedSubject {
 }
 
 fn own_compound(compound: &str) -> OwnCompound {
-    let b = compound.as_bytes();
-    let tag_len = compound.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(b.len());
-    let mut tag = (tag_len > 0 && b[0].is_ascii_alphabetic()).then(|| compound[..tag_len].to_ascii_lowercase());
+    let (mut tag, mut resume) = tag(compound);
     let mut classes = Vec::new();
     let mut any_of = Vec::new();
-    let mut resume = tag_len;
     for (i, c) in top_level(compound) {
         if i < resume {
             continue;
         }
         match c {
             b':' if [":is(", ":where(", ":matches(", ":-webkit-any("].iter().any(|p| compound[i..].to_ascii_lowercase().starts_with(p)) => {
-                let open = i + compound[i..].find('(').unwrap();
-                let close = open + 1 + block_end_with(&compound[open + 1..], '(', ')');
-                let alts: Vec<OwnCompound> = split_top(&compound[open + 1..close.min(b.len())], ',').into_iter().map(|alt| subject(alt.trim())).collect();
+                let (inner, next) = parenthesized(compound, i);
+                let alts: Vec<OwnCompound> = split_top(inner, ',').into_iter().map(|alt| subject(alt.trim())).collect();
                 if !alts.iter().any(OwnCompound::is_any) {
                     any_of.push(alts);
                 }
-                resume = close + 1;
+                resume = next;
             }
             b':' if ident(&compound[i + 1..]).0.eq_ignore_ascii_case("root") => {
                 tag.get_or_insert_with(|| "html".into());
@@ -494,7 +433,6 @@ fn range_covers(range: &str, cp: u32) -> bool {
     matches!((lo, hi), (Some(lo), Some(hi)) if (lo..=hi).contains(&cp))
 }
 
-/// First same-origin or absolute `url(…)` of a `src` that is a `.woff2` file.
 fn woff2_url(src: &str) -> Option<String> {
     for part in split_top(src, ',') {
         let Some(i) = part.find("url(") else { continue };
@@ -508,8 +446,6 @@ fn woff2_url(src: &str) -> Option<String> {
     None
 }
 
-/// Values of `--name` in every rule, and the font values (`font-family`, `font`) of rules that may
-/// match `markup`.
 struct FontRule {
     base: bool,
     family: Option<String>,
@@ -580,8 +516,6 @@ fn font_values(css: &str, markup: &Markup) -> (HashMap<String, Vec<String>>, Vec
     (vars, rules)
 }
 
-/// A selector of one compound on the document root or body (`:root`, `html`, `html[data-theme="dark"]`,
-/// `body`, `*`): the rule sets the base text family.
 fn is_root_selector(sel: &str) -> bool {
     let s = sel.trim().to_ascii_lowercase();
     if s.contains([' ', '>', '+', '~']) {
@@ -616,18 +550,12 @@ fn pick_face<'a>(faces: &'a [Face], family: &str, need: FontNeed) -> Option<&'a 
     faces.iter().filter(|f| f.family == family && f.italic == need.italic && f.latin && f.href.is_some()).min_by_key(|f| distance(f))
 }
 
-/// Font files to preload for a route: for each `@font-face` family that a rule matching `markup`
-/// uses (`font-family`/`font`, through `var(--x)` chains), the Latin `.woff2` face of each style and
-/// weight the route uses. Style and weight come from the rule that names the family; a matching rule
-/// without a family (`font-style: italic`) and the tags the browser styles (`em`, `strong`, `h1`)
-/// apply only to the base text family (the one a `:root`/`html`/`body`/`*` rule names, else the
-/// first used family). The base upright 400 comes first; at most three files.
 pub fn font_preloads(css: &str, markup: &Markup) -> Vec<String> {
     let css = strip_comments(css);
     let mut faces = Vec::new();
     let mut collect = |css: &str| {
         for item in items(css) {
-            if let Item::Block { prelude, body } = item
+            if let Item::Block { prelude, body, .. } = item
                 && at_name(prelude).as_deref() == Some("font-face")
                 && let Some(f) = face(body)
             {
@@ -637,7 +565,7 @@ pub fn font_preloads(css: &str, markup: &Markup) -> Vec<String> {
     };
     collect(&css);
     for item in items(&css) {
-        if let Item::Block { prelude, body } = item
+        if let Item::Block { prelude, body, .. } = item
             && at_name(prelude).is_some_and(|n| n == "layer" || n == "media" || n == "supports")
         {
             collect(body);
@@ -703,8 +631,6 @@ pub fn font_preloads(css: &str, markup: &Markup) -> Vec<String> {
     out
 }
 
-/// Selectors of `css` (outside comments) made of one class that is also a utility, with pseudo-classes
-/// at most (`.flex`, `.hidden:hover`): `(class, byte offset)`.
 pub fn utility_redefinitions(css: &str, is_utility: &dyn Fn(&str) -> bool) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     each_rule(css, &mut |prelude, _| {
@@ -717,8 +643,7 @@ pub fn utility_redefinitions(css: &str, is_utility: &dyn Fn(&str) -> bool) -> Ve
                 continue;
             }
             if is_utility(&class) {
-                let offset = s.as_ptr() as usize - css.as_ptr() as usize;
-                out.push((class, offset));
+                out.push((class, offset_in(css, s)));
             }
         }
     });

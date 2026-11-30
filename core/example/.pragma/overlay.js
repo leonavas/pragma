@@ -1,10 +1,6 @@
 import { K, reveal } from './dom.js'
 import { afterMotion } from './motion.js'
 
-// Loaded by page.js on the first open()/close()/confirm(), or when a route with a <dialog> or
-// [popover] enters. Its arrival runs one whole render, which enables the build-disabled
-// data-open/data-close controls.
-
 let stack = []
 let opener
 let backs = 0
@@ -34,7 +30,6 @@ function hide(el) {
   afterMotion(el, leave)
 }
 
-// Reserve the scrollbar gutter only if there was a scrollbar; otherwise it would shift the layout.
 function lock() {
   const h = document.documentElement, on = stack.some(e => !e.el.popover)
   if (on == h.hasAttribute('data-scroll-lock')) return
@@ -42,8 +37,7 @@ function lock() {
   else h.removeAttribute('data-scroll-lock')
 }
 
-// Each open overlay has a history entry. history.back() is async;
-// a pushState before its popstate would be undone, so it is deferred.
+// history.back() is async: a pushState before its popstate would be undone, so it is deferred.
 const push = () => backs ? pushes++ : history.pushState(history.state, '')
 const back = () => {
   if (pushes) pushes--
@@ -72,8 +66,6 @@ function refocus(el, o) {
   if (!a || a == document.body || el.contains(a)) o?.focus()
 }
 
-// data-placement="bottom-start" (default) | "bottom-end" | "top-start" | "top-end": side of the
-// trigger, then the edge both share. Flips to the other side or edge when there is no room.
 const GAP = 4
 const AREA = { bottom: 'block-end', top: 'block-start', start: 'span-inline-end', end: 'span-inline-start' }
 function place(el, o) {
@@ -152,7 +144,6 @@ export function open(id, o = document.activeElement) {
     el[LEAVE]?.()
     el.returnValue = ''
     el.showModal()
-    // `autofocus` on the dialog: focus the dialog itself (WAI-ARIA, text-first content).
     if (el.autofocus) {
       if (!el.hasAttribute('tabindex')) el.tabIndex = -1
       el.focus()
@@ -190,8 +181,6 @@ export function handlePopState() {
   return true
 }
 
-// For the router: closes everything without touching history. Returns how many overlay entries
-// remain on top of history (the router may use replaceState instead of pushState).
 export function closeAll() {
   const n = stack.length - pushes
   const all = stack

@@ -11,23 +11,20 @@ use std::sync::Arc;
 
 const TINY_GROUP_BYTES: usize = 4096;
 
-/// A route of the bundle: its entry module (`None`: a static route, no JS).
 pub struct Route {
     pub name: String,
     pub entry: Option<crate::kernel::Entry>,
 }
 
+#[derive(Default)]
 pub struct Chunks {
     pub files: Vec<(String, String)>,
     pub imports: HashMap<String, Vec<String>>,
-    /// URL of each route's entry chunk.
     pub routes: Vec<Option<String>>,
-    /// App and core modules bundled in each chunk, by URL.
     pub modules: HashMap<String, Vec<PathBuf>>,
 }
 
 impl Chunks {
-    /// Chunks a page loads before it runs, in load order (static imports only).
     pub fn closure(&self, starts: &[&str]) -> Vec<String> {
         let mut seen = BTreeSet::new();
         let mut order = Vec::new();
@@ -51,16 +48,13 @@ fn spec(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// App modules used by 2+ routes, grouped by the exact set of routes that use them. A group under
-/// `TINY_GROUP_BYTES` joins the closest group used by a wider set of routes, so no page loads a
-/// chunk it would not load anyway; wider groups sort first (the bundler gives a shared dependency
-/// to the first group that claims it).
+// Wider groups sort first: the bundler gives a shared dependency to the first group that claims it.
 fn shared_groups(mods: &BTreeMap<PathBuf, Module>, routes: &[Route], core: &[PathBuf]) -> Vec<(PathBuf, String)> {
     let mut used_by: BTreeMap<PathBuf, BTreeSet<usize>> = BTreeMap::new();
     for (i, r) in routes.iter().enumerate() {
         let Some(entry) = &r.entry else { continue };
         for m in crate::closure(mods, &entry.paths(), false) {
-            if !m.starts_with("node_modules") && !core.contains(&m) {
+            if !crate::is_npm(&m) && !core.contains(&m) {
                 used_by.entry(m).or_default().insert(i);
             }
         }
@@ -90,8 +84,6 @@ fn shared_groups(mods: &BTreeMap<PathBuf, Module>, routes: &[Route], core: &[Pat
     ordered.into_iter().enumerate().flat_map(|(i, (_, ms))| ms.into_iter().map(move |m| (m, format!("shared{i:03}")))).collect()
 }
 
-/// Bundles app and core modules into one entry chunk per reactive route, shared chunks and the
-/// kernel. npm modules stay as they are (`external`, imported by their hashed URL).
 pub fn bundle(
     dir: &Path,
     mods: &BTreeMap<PathBuf, Module>,
@@ -102,14 +94,14 @@ pub fn bundle(
 ) -> Option<Chunks> {
     let _ = fs::remove_dir_all(dir);
     if routes.iter().all(|r| r.entry.is_none()) {
-        return Some(Chunks { files: Vec::new(), imports: HashMap::new(), routes: routes.iter().map(|_| None).collect(), modules: HashMap::new() });
+        return Some(Chunks { routes: routes.iter().map(|_| None).collect(), ..Chunks::default() });
     }
     let src_dir = dir.join("src");
     let mut externals: BTreeSet<String> = BTreeSet::new();
-    for (path, m) in mods.iter().filter(|(p, _)| !p.starts_with("node_modules")) {
+    for (path, m) in mods.iter().filter(|(p, _)| !crate::is_npm(p)) {
         let specs: Vec<crate::js::Import> = m.imports.iter().map(|(i, _)| i.clone()).collect();
         let mut targets = m.imports.iter().map(|(imp, t)| match t {
-            Some(t) if t.starts_with("node_modules") => {
+            Some(t) if crate::is_npm(t) => {
                 externals.insert(urls[t].clone());
                 Some(urls[t].clone())
             }
@@ -162,7 +154,6 @@ pub fn bundle(
         preserve_entry_signatures: Some(PreserveEntrySignatures::AllowExtension),
         code_splitting: Some(CodeSplittingMode::Advanced(ManualCodeSplittingOptions { groups: Some(vec![groups]), ..ManualCodeSplittingOptions::default() })),
         minify: Some(RawMinifyOptions::Bool(true)),
-        // Only `pragma dev` sets this flag, so a production bundle drops the dev-only checks.
         define: Some(["self.__pragmaDev", "globalThis.__pragmaDev"].map(|k| (k.to_string(), "false".to_string())).into_iter().collect()),
         legal_comments: Some(LegalComments::None),
         log_level: Some(LogLevel::Silent),
@@ -196,7 +187,7 @@ pub fn bundle(
             return None;
         }
     };
-    let mut chunks = Chunks { files: Vec::new(), imports: HashMap::new(), routes: Vec::new(), modules: HashMap::new() };
+    let mut chunks = Chunks::default();
     let mut entry_urls: HashMap<String, String> = HashMap::new();
     for o in &out.assets {
         let rolldown_common::Output::Chunk(c) = o else { continue };

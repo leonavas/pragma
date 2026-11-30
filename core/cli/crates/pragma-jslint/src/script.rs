@@ -1,14 +1,11 @@
-//! Page, component and store scripts (SPEC §4): the top-level script is the component. It becomes
-//! a per-instance factory `export default function ($, $pragma) { …; return { functions, consts } }`:
-//! top-level `let x` → reactive state `$.x`, `export let p = d` → prop `$pragma.prop("p", d)` read as
-//! `$.p`, names imported from the virtual module `pragma` → `$pragma.name`; imports are hoisted.
-use crate::{LineIndex, legacy, parse};
+use crate::{Finding, LineIndex, legacy, parse_valid};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrayExpressionElement, ArrowFunctionExpression, AssignmentExpression, AssignmentTargetPropertyIdentifier, AwaitExpression,
-    BindingPattern, CallExpression, FormalParameters, Declaration, ExportDefaultDeclarationKind, Expression, ForOfStatement, Function,
-    IdentifierReference, ImportDeclarationSpecifier, ModuleExportName, ObjectProperty, Program, Statement, StaticMemberExpression,
-    UnaryExpression, UnaryOperator, UpdateExpression, VariableDeclaration, VariableDeclarationKind,
+    BinaryExpression, BindingPattern, CallExpression, ConditionalExpression, Declaration, DoWhileStatement, ExportDefaultDeclarationKind,
+    Expression, ForOfStatement, ForStatement, FormalParameters, Function, IdentifierReference, IfStatement, ImportDeclarationSpecifier,
+    LogicalExpression, MemberExpression, ModuleExportName, ObjectProperty, Program, Statement, StaticMemberExpression, TemplateLiteral,
+    UnaryExpression, UnaryOperator, UpdateExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator, WhileStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -28,7 +25,6 @@ const RULE_DERIVED_CALL: &str = "js/derived-call";
 const RULE_DOLLAR: &str = "js/dollar-in-script";
 const RULE_CURRENT_TARGET: &str = "js/current-target";
 
-/// Names the virtual module `pragma` exports.
 pub const PRAGMA_EXPORTS: &[&str] = &["shared", "data", "layout", "params", "query", "page", "log", "call", "stream", "navigate", "open", "close", "confirm", "frame", "reload"];
 const MUTATORS: &[&str] = &["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
 
@@ -39,27 +35,16 @@ pub enum ScriptKind {
     Store,
 }
 
-/// What a script declares at the top level (the names HTML can use).
 #[derive(Debug, Default, Clone)]
 pub struct ScriptInfo {
     pub lets: Vec<String>,
     pub props: Vec<String>,
-    /// Top-level `const` and `class` that are not functions.
     pub consts: Vec<String>,
-    /// Top-level function declarations and `const f = () => …` / `function () {}`.
     pub functions: Vec<String>,
-    /// Top-level `const` changed in place (`items.push(x)`), with the line and column of its name:
-    /// not reactive, so HTML that reads it would never update.
     pub mutated_consts: Vec<(String, u32, u32)>,
-    /// Store: `export const persist = ['field']`.
     pub persist: Vec<String>,
-    /// Store: top-level `let` the store assigns but never reads, with the line and column of its
-    /// name. A page reads it through `shared`, or nothing re-renders when it changes.
     pub unread_lets: Vec<(String, u32, u32)>,
-    /// Names imported from 'pragma' (`data`, `layout`, `shared`…).
     pub services: Vec<String>,
-    /// The script has errors (old API, syntax…): its names are not known, so HTML is not checked
-    /// against them.
     pub incomplete: bool,
 }
 
@@ -72,21 +57,16 @@ impl ScriptInfo {
         self.functions.iter().any(|n| n == name)
     }
 
-    /// What HTML may call (`@input="name"`): a top-level function, or a top-level `const` with any
-    /// value (`const saveLater = debounce(save, 300)`); the runtime calls the value it holds and, in
-    /// dev, reports it when that is not a function.
     pub fn callable(&self, name: &str) -> bool {
         self.is_function(name) || self.consts.iter().any(|n| n == name)
     }
 
-    /// The names `callable` accepts, for "did you mean" hints.
     pub fn callables(&self) -> impl Iterator<Item = &str> {
         self.functions.iter().chain(&self.consts).map(String::as_str)
     }
 }
 
 pub struct Script {
-    /// The factory module; the source unchanged when the script has errors.
     pub code: String,
     pub info: ScriptInfo,
     pub diags: Vec<Diagnostic>,
@@ -97,45 +77,39 @@ enum Sym {
     State,
     Prop,
     Const,
-    /// Top-level function (action or derived value).
     Function,
     Pragma(&'static str),
 }
 
 struct Transform<'s> {
     source: &'s str,
+    lines: LineIndex<'s>,
     kind: ScriptKind,
     edits: Vec<(u32, u32, String)>,
-    found: Vec<(u32, &'static str, String)>,
+    found: Vec<Finding>,
     info: ScriptInfo,
     imports: Vec<String>,
     exposed: Vec<String>,
     syms: HashMap<SymbolId, Sym>,
     persist_at: Option<u32>,
-    /// Where the factory opens: after the imports that come before any other statement (they stay
-    /// in place, so import diagnostics keep their positions). Later imports are hoisted to the top.
+    // after the leading imports, which stay in place so import diagnostics keep their positions
     open_at: u32,
     leading: bool,
-    /// `import … from 'pragma'` statements: removed even when the script has errors, so the module
-    /// graph does not report them as a second error.
+    // removed even when the script has errors, or the module graph reports them a second time
     pragma_imports: Vec<Span>,
-    /// Top-level `let`/`const` with a value that is not a function: (name, is `let`, start, the
-    /// first state or prop its value reads at startup).
     candidates: HashMap<SymbolId, (String, bool, Span, Option<String>)>,
 }
 
-/// Rewrites a page, component or store script into its factory module and reports the script rules
-/// (`js/legacy-api`, `js/prop-write`, `js/component-script`). Syntax errors are left to `lint`.
 pub fn transform(path: &Path, source: &str, kind: ScriptKind) -> Script {
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
+    let Some(ret) = parse_valid(&allocator, source) else {
         return Script { code: source.to_string(), info: ScriptInfo { incomplete: true, ..ScriptInfo::default() }, diags: Vec::new() };
-    }
+    };
     let semantic = SemanticBuilder::new().build(&ret.program).semantic;
     let scoping = semantic.scoping();
     let mut t = Transform {
         source,
+        lines: LineIndex::new(source),
         kind,
         edits: Vec::new(),
         found: Vec::new(),
@@ -158,32 +132,21 @@ pub fn transform(path: &Path, source: &str, kind: ScriptKind) -> Script {
         t.unread_lets(scoping);
     }
     if let Some(at) = t.persist_at {
-        for key in t.info.persist.clone() {
-            if !t.info.lets.contains(&key) {
+        for key in &t.info.persist {
+            if !t.info.lets.contains(key) {
                 t.found.push((at, RULE_SCRIPT, format!("persist lists \"{key}\", which is not a top-level let of the store")));
             }
         }
     }
-    let lines = LineIndex::new(source);
     let failed = !t.found.is_empty();
-    // only the old API hides the declared names; other errors leave the HTML checks running, so
-    // every error of the file shows in one pass
     t.info.incomplete = t.found.iter().any(|f| f.1 == RULE_LEGACY);
-    t.found.sort_by_key(|f| f.0);
-    let diags = t
-        .found
-        .iter()
-        .map(|(offset, rule, message)| {
-            let (line, column) = lines.position(source, *offset);
-            Diagnostic::error(path, line, column, rule, message.clone())
-        })
-        .collect();
+    let diags = t.lines.diagnostics(path, std::mem::take(&mut t.found));
     let code = if failed { t.without_pragma_imports() } else { t.assemble() };
     Script { code, info: t.info, diags }
 }
 
-fn binding_names<'a>(p: &'a BindingPattern<'a>) -> Vec<(&'a str, Span, Option<SymbolId>)> {
-    p.get_binding_identifiers().into_iter().map(|b| (b.name.as_str(), b.span, b.symbol_id.get())).collect()
+fn binding_names<'a>(p: &'a BindingPattern<'a>) -> Vec<(&'a str, Option<SymbolId>)> {
+    p.get_binding_identifiers().into_iter().map(|b| (b.name.as_str(), b.symbol_id.get())).collect()
 }
 
 fn is_function_expr(e: &Expression) -> bool {
@@ -199,9 +162,13 @@ impl Transform<'_> {
         self.edits.push((start, end, text.into()));
     }
 
-    /// Removes a statement, keeping its line breaks so the rest keeps its line numbers.
+    fn line_breaks(&self, span: Span) -> String {
+        self.text(span).chars().filter(|c| *c == '\n').collect()
+    }
+
+    // keeps the line breaks so later lines keep their numbers
     fn remove(&mut self, span: Span) {
-        let blank: String = self.text(span).chars().filter(|c| *c == '\n').collect();
+        let blank = self.line_breaks(span);
         self.edit(span.start, span.end, blank);
     }
 
@@ -250,7 +217,7 @@ impl Transform<'_> {
                         self.open_at = d.span.end;
                     }
                 }
-                Statement::VariableDeclaration(d) => self.declaration(d, d.span.start),
+                Statement::VariableDeclaration(d) => self.declaration(d),
                 Statement::FunctionDeclaration(f) => self.function(f),
                 Statement::ClassDeclaration(c) => {
                     if let Some(id) = &c.id {
@@ -267,19 +234,19 @@ impl Transform<'_> {
                         self.err(e.span.start, RULE_SCRIPT, "no `export default`: the top-level script is the component itself");
                     }
                 }
-                Statement::ExportNamedDeclaration(e) => self.err(e.span.start, RULE_SCRIPT, self.export_message()),
-                Statement::ExportAllDeclaration(e) => self.err(e.span.start, RULE_SCRIPT, self.export_message()),
-                Statement::ExportFromDeclaration(e) => self.err(e.span.start, RULE_SCRIPT, self.export_message()),
+                Statement::ExportNamedDeclaration(_) | Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_) => {
+                    self.err(stmt.span().start, RULE_SCRIPT, self.export_message())
+                }
                 _ => {}
             }
         }
     }
 
-    fn export_message(&self) -> String {
+    fn export_message(&self) -> &'static str {
         match self.kind {
-            ScriptKind::Component => "`export` only declares props: `export let name = default`".into(),
-            ScriptKind::Page => "a page script exports nothing (pages have no props; use `params` and `query` from 'pragma')".into(),
-            ScriptKind::Store => "a store exports only `export const persist = ['field']`; everything else is reached through `shared`".into(),
+            ScriptKind::Component => "`export` only declares props: `export let name = default`",
+            ScriptKind::Page => "a page script exports nothing (pages have no props; use `params` and `query` from 'pragma')",
+            ScriptKind::Store => "a store exports only `export const persist = ['field']`; everything else is reached through `shared`",
         }
     }
 
@@ -293,8 +260,7 @@ impl Transform<'_> {
         }
     }
 
-    /// A top-level `let`/`const` whose value is not a function may be a stale derived value.
-    fn candidate(&mut self, decl: &oxc_ast::ast::VariableDeclarator, is_let: bool) {
+    fn candidate(&mut self, decl: &VariableDeclarator, is_let: bool) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&decl.id, &decl.init)
             && !is_function_expr(init)
             && let Some(sym) = id.symbol_id.get()
@@ -303,13 +269,13 @@ impl Transform<'_> {
         }
     }
 
-    fn declaration(&mut self, d: &VariableDeclaration, start: u32) {
+    fn declaration(&mut self, d: &VariableDeclaration) {
         match d.kind {
             VariableDeclarationKind::Let => {
                 for (i, decl) in d.declarations.iter().enumerate() {
                     let BindingPattern::BindingIdentifier(id) = &decl.id else {
                         self.err(decl.span.start, RULE_SCRIPT, "a top-level `let` declares one state value per name; destructure inside a function, or use `const`");
-                        self.info.lets.extend(binding_names(&decl.id).into_iter().map(|(n, _, _)| n.to_string()));
+                        self.info.lets.extend(binding_names(&decl.id).into_iter().map(|(n, _)| n.to_string()));
                         continue;
                     };
                     self.info.lets.push(id.name.to_string());
@@ -318,7 +284,7 @@ impl Transform<'_> {
                     }
                     self.candidate(decl, true);
                     if i == 0 {
-                        self.edit(start, id.span.start, "");
+                        self.edit(d.span.start, id.span.start, "");
                     }
                     let value = if decl.init.is_some() { format!("$.{}", id.name) } else { format!("$.{} = undefined", id.name) };
                     self.edit(id.span.start, id.span.end, value);
@@ -327,7 +293,7 @@ impl Transform<'_> {
             VariableDeclarationKind::Const => {
                 for decl in &d.declarations {
                     let function = matches!(decl.id, BindingPattern::BindingIdentifier(_)) && decl.init.as_ref().is_some_and(is_function_expr);
-                    for (name, _, sym) in binding_names(&decl.id) {
+                    for (name, sym) in binding_names(&decl.id) {
                         if function { self.info.functions.push(name.to_string()) } else { self.info.consts.push(name.to_string()) }
                         self.exposed.push(name.to_string());
                         if let Some(sym) = sym {
@@ -339,33 +305,28 @@ impl Transform<'_> {
             }
             _ => {
                 self.err(d.span.start, RULE_SCRIPT, "use `let` (state) or `const`, not `var`");
-                self.info.lets.extend(d.declarations.iter().flat_map(|x| binding_names(&x.id)).map(|(n, _, _)| n.to_string()));
+                self.info.lets.extend(d.declarations.iter().flat_map(|x| binding_names(&x.id)).map(|(n, _)| n.to_string()));
             }
         }
     }
 
-    /// `js/stale-derived`: a value computed once from state or a prop and never assigned again.
     fn stale(&mut self, scoping: &Scoping) {
-        let mut found: Vec<(u32, String)> = Vec::new();
         for (sym, (name, is_let, span, read)) in &self.candidates {
             let Some(read) = read else { continue };
             let written = *is_let && scoping.get_resolved_references(*sym).any(|r| r.is_write());
             if written {
                 continue;
             }
-            let init = self.text(*span).split_once('=').map_or("", |(_, v)| v.trim());
-            found.push((
+            let init = span.source_text(self.source).split_once('=').map_or("", |(_, v)| v.trim());
+            self.found.push((
                 span.start,
+                RULE_STALE,
                 format!("`{name}` reads `{read}` once, when the script starts, and never updates: make it a function (`const {name} = () => {init}`) and use `${name}` in HTML, `{name}()` in JS; or assign it in an action to change it"),
             ));
-        }
-        for (at, message) in found {
-            self.err(at, RULE_STALE, message);
         }
     }
 
     fn unread_lets(&mut self, scoping: &Scoping) {
-        let lines = LineIndex::new(self.source);
         let mut unread: Vec<(String, u32, u32)> = self
             .syms
             .iter()
@@ -380,7 +341,7 @@ impl Transform<'_> {
                 written && !read
             })
             .map(|(sym, _)| {
-                let (line, column) = lines.position(self.source, scoping.symbol_span(*sym).start);
+                let (line, column) = self.lines.position(scoping.symbol_span(*sym).start);
                 (scoping.symbol_name(*sym).to_string(), line, column)
             })
             .collect();
@@ -388,12 +349,10 @@ impl Transform<'_> {
         self.info.unread_lets = unread;
     }
 
-    /// The source with only the `pragma` imports removed (a script with errors is not rewritten).
     fn without_pragma_imports(&self) -> String {
         let mut out = self.source.to_string();
         for span in self.pragma_imports.iter().rev() {
-            let blank: String = self.text(*span).chars().filter(|c| *c == '\n').collect();
-            out.replace_range(span.start as usize..span.end as usize, &blank);
+            out.replace_range(span.start as usize..span.end as usize, &self.line_breaks(*span));
         }
         out
     }
@@ -401,7 +360,7 @@ impl Transform<'_> {
     fn export(&mut self, decl: &Declaration, span: Span) {
         match decl {
             Declaration::VariableDeclaration(d) => {
-                let names: Vec<String> = d.declarations.iter().flat_map(|x| binding_names(&x.id)).map(|(n, _, _)| n.to_string()).collect();
+                let names: Vec<String> = d.declarations.iter().flat_map(|x| binding_names(&x.id)).map(|(n, _)| n.to_string()).collect();
                 if let Some(old) = names.iter().find(|n| matches!(n.as_str(), "state" | "actions" | "mount")) {
                     self.err(span.start, RULE_LEGACY, legacy_export(old));
                 } else if d.kind == VariableDeclarationKind::Let && self.kind == ScriptKind::Component {
@@ -500,15 +459,14 @@ impl Transform<'_> {
     }
 }
 
-fn legacy_export(name: &str) -> String {
+fn legacy_export(name: &str) -> &'static str {
     match name {
-        "state" => "old API: `export const state` → declare each value as a top-level `let` (`let count = 0`); props are `export let step = 1`".into(),
-        "actions" => "old API: `export const actions` → write top-level functions (`function add() {…}`) and call them from HTML (`@click=\"add\"`, `@change=\"toggle(task)\"`)".into(),
-        _ => "old API: `export function mount(ctx)` → `function mount() { …; return cleanup }` without export; services come from `import { … } from 'pragma'`".into(),
+        "state" => "old API: `export const state` → declare each value as a top-level `let` (`let count = 0`); props are `export let step = 1`",
+        "actions" => "old API: `export const actions` → write top-level functions (`function add() {…}`) and call them from HTML (`@click=\"add\"`, `@change=\"toggle(task)\"`)",
+        _ => "old API: `export function mount(ctx)` → `function mount() { …; return cleanup }` without export; services come from `import { … } from 'pragma'`",
     }
 }
 
-/// Root identifier of `a.b[c].d`.
 fn member_root<'a, 'b>(mut e: &'b Expression<'a>) -> Option<&'b IdentifierReference<'a>> {
     loop {
         match e {
@@ -524,25 +482,20 @@ fn member_root<'a, 'b>(mut e: &'b Expression<'a>) -> Option<&'b IdentifierRefere
 struct Refs<'t, 's, 'c> {
     t: &'t mut Transform<'s>,
     scoping: &'c Scoping,
-    /// Function nesting (0 = top level).
     depth: u32,
-    /// The stale-derived candidate whose value is being visited at the top level.
     init: Option<SymbolId>,
-    /// First parameter of each top-level function: the event when HTML binds it as a handler.
     handler_params: HashSet<SymbolId>,
 }
 
 impl Refs<'_, '_, '_> {
+    fn symbol(&self, id: &IdentifierReference) -> Option<SymbolId> {
+        self.scoping.get_reference(id.reference_id.get()?).symbol_id()
+    }
+
     fn sym(&self, id: &IdentifierReference) -> Option<Sym> {
-        let reference = self.scoping.get_reference(id.reference_id.get()?);
-        self.t.syms.get(&reference.symbol_id()?).copied()
+        self.t.syms.get(&self.symbol(id)?).copied()
     }
 
-    fn resolved(&self, id: &IdentifierReference) -> bool {
-        id.reference_id.get().is_some_and(|r| self.scoping.get_reference(r).symbol_id().is_some())
-    }
-
-    /// `js/derived-call`: a top-level function read as a value (`if (empty)`, `` `${total}` ``).
     fn uncalled(&mut self, e: &Expression) {
         if let Expression::Identifier(id) = e.without_parentheses()
             && self.sym(id) == Some(Sym::Function)
@@ -581,21 +534,26 @@ impl Refs<'_, '_, '_> {
     }
 
     fn reads_handler_param(&self, id: &IdentifierReference) -> bool {
-        id.reference_id.get().and_then(|r| self.scoping.get_reference(r).symbol_id()).is_some_and(|s| self.handler_params.contains(&s))
+        self.symbol(id).is_some_and(|s| self.handler_params.contains(&s))
     }
 
-    /// `root` is changed in place (`root.x = 1`, `root.push(x)`, `delete root.x`).
     fn mutated_root(&mut self, root: &IdentifierReference) {
         if self.sym(root) != Some(Sym::Const) {
             return;
         }
-        let name = root.name.to_string();
-        if self.t.info.mutated_consts.iter().any(|(n, _, _)| *n == name) || self.t.info.functions.contains(&name) {
+        let name = root.name.as_str();
+        if self.t.info.mutated_consts.iter().any(|(n, _, _)| n == name) || self.t.info.is_function(name) {
             return;
         }
-        let Some(decl) = root.reference_id.get().and_then(|r| self.scoping.get_reference(r).symbol_id()).map(|s| self.scoping.symbol_span(s)) else { return };
-        let (line, col) = LineIndex::new(self.t.source).position(self.t.source, decl.start);
-        self.t.info.mutated_consts.push((name, line, col));
+        let Some(decl) = self.symbol(root).map(|s| self.scoping.symbol_span(s)) else { return };
+        let (line, col) = self.t.lines.position(decl.start);
+        self.t.info.mutated_consts.push((name.to_string(), line, col));
+    }
+
+    fn mutated_member(&mut self, member: Option<&MemberExpression>) {
+        if let Some(root) = member.and_then(|m| member_root(m.object())) {
+            self.mutated_root(root);
+        }
     }
 }
 
@@ -614,7 +572,7 @@ impl<'a> Visit<'a> for Refs<'_, '_, '_> {
             entry.3.get_or_insert_with(|| it.name.to_string());
         }
         if let Some(plain) = it.name.strip_prefix('$').filter(|n| !n.is_empty() && *n != "pragma")
-            && !self.resolved(it)
+            && self.symbol(it).is_none()
         {
             let hint = if self.t.info.declares(plain) { format!("write `{plain}`") } else { format!("write the name without `$` (`{plain}`)") };
             self.t.err(it.span.start, RULE_DOLLAR, format!("`${plain}` is HTML only; in <script> {hint}"));
@@ -624,7 +582,7 @@ impl<'a> Visit<'a> for Refs<'_, '_, '_> {
         }
     }
 
-    fn visit_variable_declarator(&mut self, it: &oxc_ast::ast::VariableDeclarator<'a>) {
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let candidate = it.id.get_binding_identifier().and_then(|b| b.symbol_id.get()).filter(|s| self.depth == 0 && self.t.candidates.contains_key(s));
         let outer = self.init;
         self.init = candidate.or(outer);
@@ -632,46 +590,46 @@ impl<'a> Visit<'a> for Refs<'_, '_, '_> {
         self.init = outer;
     }
 
-    fn visit_if_statement(&mut self, it: &oxc_ast::ast::IfStatement<'a>) {
+    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
         self.uncalled(&it.test);
         walk::walk_if_statement(self, it);
     }
 
-    fn visit_conditional_expression(&mut self, it: &oxc_ast::ast::ConditionalExpression<'a>) {
+    fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
         self.uncalled(&it.test);
         walk::walk_conditional_expression(self, it);
     }
 
-    fn visit_logical_expression(&mut self, it: &oxc_ast::ast::LogicalExpression<'a>) {
+    fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
         self.uncalled(&it.left);
         self.uncalled(&it.right);
         walk::walk_logical_expression(self, it);
     }
 
-    fn visit_binary_expression(&mut self, it: &oxc_ast::ast::BinaryExpression<'a>) {
+    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         self.uncalled(&it.left);
         self.uncalled(&it.right);
         walk::walk_binary_expression(self, it);
     }
 
-    fn visit_template_literal(&mut self, it: &oxc_ast::ast::TemplateLiteral<'a>) {
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
         for e in &it.expressions {
             self.uncalled(e);
         }
         walk::walk_template_literal(self, it);
     }
 
-    fn visit_while_statement(&mut self, it: &oxc_ast::ast::WhileStatement<'a>) {
+    fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
         self.uncalled(&it.test);
         walk::walk_while_statement(self, it);
     }
 
-    fn visit_do_while_statement(&mut self, it: &oxc_ast::ast::DoWhileStatement<'a>) {
+    fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
         self.uncalled(&it.test);
         walk::walk_do_while_statement(self, it);
     }
 
-    fn visit_for_statement(&mut self, it: &oxc_ast::ast::ForStatement<'a>) {
+    fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
         if let Some(test) = &it.test {
             self.uncalled(test);
         }
@@ -713,29 +671,18 @@ impl<'a> Visit<'a> for Refs<'_, '_, '_> {
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-        if let Some(m) = it.left.as_member_expression()
-            && let Some(root) = member_root(m.object())
-        {
-            self.mutated_root(root);
-        }
+        self.mutated_member(it.left.as_member_expression());
         walk::walk_assignment_expression(self, it);
     }
 
     fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
-        if let Some(m) = it.argument.as_member_expression()
-            && let Some(root) = member_root(m.object())
-        {
-            self.mutated_root(root);
-        }
+        self.mutated_member(it.argument.as_member_expression());
         walk::walk_update_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-        if it.operator == UnaryOperator::Delete
-            && let Some(m) = it.argument.as_member_expression()
-            && let Some(root) = member_root(m.object())
-        {
-            self.mutated_root(root);
+        if it.operator == UnaryOperator::Delete {
+            self.mutated_member(it.argument.as_member_expression());
         }
         if !matches!(it.operator, UnaryOperator::Typeof | UnaryOperator::Delete | UnaryOperator::Void) {
             self.uncalled(&it.argument);
@@ -791,4 +738,3 @@ impl<'a> Visit<'a> for Refs<'_, '_, '_> {
         walk::walk_static_member_expression(self, it);
     }
 }
-

@@ -1,16 +1,11 @@
 import { readBy, forgetReads } from './state.js'
-
-// One walker over the HTML the build wrote. An element with `data-b="<id>"` and a comment
-// `<!--p:<id>-->` (block anchor) take their descriptor from the route tables (R.b); the
-// descriptors are immutable and shared, so all per-node state lives on the node under symbols.
-// Blocks, model, motion, self-recursion and CSS variables plug in through H and B (per-use modules).
+import { lookup } from './contract.js'
 
 export const DEV = Boolean(self.__pragmaDev)
 export const D = Symbol(), S = Symbol(), L = Symbol(), RD = Symbol(), PART = Symbol()
 const REC = Symbol(), MREC = Symbol(), OWN = Symbol(), MK = Symbol(), EN = Symbol(), OPENED = Symbol()
 const NONE = {}
 
-// Scope of each open component; slot content (`u` = n) uses the one n levels up.
 export const outer = []
 export const ctx = { deep: 0, focus: null, end: Infinity }
 export const K = { overlay: null }
@@ -22,7 +17,7 @@ export function waitsForCss(id) {
 }
 
 export const fail = m => { throw new Error('pragma: ' + m) }
-const missing = (what, file) => (DEV ? fail(`${what} needs ${file}.js (build bug)`) : undefined)
+export const missing = (what, file) => (DEV ? fail(`${what} needs ${file}.js (build bug)`) : undefined)
 const skip = (what, file) => (t, d, s, last, id) => (missing(what, file), [t, false, id])
 
 export const H = {
@@ -33,8 +28,6 @@ export const H = {
   input() {}, whole() {}, flushed() {},
 }
 
-// Tables: ids that start with `l` (layout region) come from the route the document booted on,
-// the others from the current route.
 const T = [null, null]
 export function useTables(R, boot) {
   T[1] = R
@@ -61,19 +54,10 @@ function parse(html, parent) {
   return r
 }
 export const body = (id, parent) => parse(from('t', id) ?? outdated('template body', id), parent)
-// Self-call bodies: current route first, then the boot route.
 export const def = (id, el) => parse(T[1]?.d?.[id] ?? T[0]?.d?.[id] ?? outdated('definition', id), el)
 
-export function get(s, p) {
-  for (const k of p) {
-    if (s == null) return
-    if (!(k in Object(s))) return DEV && p[0] !== 'query' ? fail(`unknown path "${p.join('.')}"`) : undefined
-    const o = s
-    s = s[k]
-    if (typeof s === 'function') s = s.call(o)
-  }
-  return s
-}
+const unknown = path => (DEV ? fail(`unknown path "${path}"`) : undefined)
+export const get = (s, p) => lookup(s, p, unknown)
 const str = v => (v == null ? '' : String(v))
 export function fill(s, t) {
   let o = t[0]
@@ -82,7 +66,6 @@ export function fill(s, t) {
 }
 const set = (el, a, v) => el.getAttribute(a) !== v && (v == null ? el.removeAttribute(a) : el.setAttribute(a, v))
 
-// Text nodes after the element's direct <!--{--> markers, in order (MARK binding `n` = index).
 function marks(el) {
   let m = el[MK]
   if (!m) {
@@ -97,7 +80,6 @@ function marks(el) {
   return m
 }
 
-// [kind, a, n, name]: 0 text, 1 show, 2 attr, 3 class, 4 attr template, 5 marker; others in B.
 export function bind(el, b, s) {
   const [t, p, n, a] = b
   let v
@@ -118,7 +100,7 @@ export function bind(el, b, s) {
     case 2:
       v = get(s, p)
       set(el, a, v === false || v == null ? null : v === true ? '' : String(v))
-      // Once the user touches it, the attribute no longer drives the state: set the property.
+      // After user input the attribute no longer drives checked/selected: set the property too.
       if ((a === 'checked' || a === 'selected') && el[a] !== (v != null && v !== false)) el[a] = v != null && v !== false
       break
     case 1:
@@ -132,8 +114,6 @@ export function bind(el, b, s) {
   }
 }
 
-// A closed <dialog> or [popover] binds only its own attributes: its content renders on the first
-// open and stays after that.
 const closed = el => !el[OPENED] && (el.localName === 'dialog' ? !el.open : el.hasAttribute('popover') && !el.matches(':popover-open'))
 export function reveal(el) {
   if (el[OPENED]) return
@@ -141,8 +121,6 @@ export function reveal(el) {
   H.reveal()
 }
 
-// Owner record: what a re-visit of `el` needs (scope before lexical/with/component, outer stack,
-// self depth). Structural reads (with, component, anchors among the children) are tracked under it.
 function own(el, s, n, dp) {
   const o = (el[OWN] ??= { el })
   o.s = s
@@ -161,7 +139,6 @@ export function visit(el, s0) {
   let s = (d.u && outer.at(-d.u)) || s0, ow, w
   if (d.e) for (const t in d.e) H.on(t)
   if (d.m) H.on('input')
-  // A JS-only control leaves the build disabled; it works from here (once: a later :disabled wins).
   if (d.d && !el[EN] && (!d.o || K.overlay)) {
     el[EN] = 1
     el.removeAttribute('disabled')
@@ -257,8 +234,6 @@ export function render(el, s) {
   settle()
 }
 
-// After a change: re-visit the owners (outermost first, document order), then patch the bindings
-// that are not inside a re-visited owner.
 const before = (a, b) => (a.el.compareDocumentPosition(b.el) & 2 ? 1 : -1)
 export function update(rs) {
   const kept = []

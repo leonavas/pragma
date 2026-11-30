@@ -110,7 +110,8 @@ test('nested for sees outer variables', () => {
 
 test('unknown path throws', () => {
   assert.throws(() => render([['text', '{data.does.not.exist}']], { data: {} }), /unknown path: data\.does\.not\.exist/)
-  assert.throws(() => render([['text', '{page.x}']], { data: {} }), /unknown path/)
+  assert.throws(() => render([['text', '{page.x}']], { data: {}, page: {} }), /unknown path/)
+  assert.equal(render([['text', '{page.x}']], { data: {} }), '')
   assert.equal(render([['text', '{data.s.length}']], { data: { s: 'abc' } }), '3')
 })
 
@@ -137,7 +138,6 @@ test('state and shared are left to the client: directives intact, blocks without
   )
 })
 
-// Compiled script factories (what the build emits for `<script>` blocks).
 const listScript = {
   default($, $pragma) {
     $pragma.prop('items', [])
@@ -176,7 +176,6 @@ test('a script component the server cannot run is left to the client (no module,
     assert.equal(renderPage([LIST(props)], scope, { components: { list } }), '<ul data-c="list"><b></b></ul>', String(list.default))
   }
   assert.equal(scope.data.items.length, 1, 'data stays untouched')
-  // a prop from the client side (a store) leaves the whole component to the client
   assert.equal(renderPage([LIST([['items', 'path', 'shared.cart.items']])], scope, { components: { list: listScript } }), '<ul data-c="list"><b></b></ul>')
 })
 
@@ -196,7 +195,6 @@ test('slot content renders in its owner scope; the page script renders too', () 
   ]
   const out = renderPage(ops, { data: null, params: {}, query: {}, page: {} }, { page, components: { box } })
   assert.equal(out, '<h1>from page PAGE</h1><section data-c="box"><h2>from box</h2><p data-slot="1">from page</p><!--p:if1 t2 state.title--><i data-of="t2">from page</i></section>')
-  // a page script that cannot run leaves page state to the client, still rendering the rest
   const broken = { default() { document.title } }
   assert.equal(renderPage([['html', '<h1>'], ['text', '{state.title}'], ['html', '</h1>']], { data: null, params: {}, query: {}, page: {} }, { page: broken }), '<h1></h1>')
 })

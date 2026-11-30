@@ -27,13 +27,9 @@ function emit(level, body, attributes) {
   else timer ||= setTimeout(flush, FLUSH_MS)
 }
 
-export const log = {
-  debug: (msg, attrs) => emit('debug', msg, attrs),
-  info: (msg, attrs) => emit('info', msg, attrs),
-  warn: (msg, attrs) => emit('warn', msg, attrs),
-  error: (msg, attrs) => emit('error', msg, attrs),
-  flush: () => flush(),
-}
+export const log = {}
+for (const level in SEV) log[level] = (msg, attrs) => emit(level, msg, attrs)
+log.flush = () => flush()
 
 function flush(beacon) {
   clearTimeout(timer)
@@ -47,8 +43,6 @@ function flush(beacon) {
     .catch(() => {})
 }
 
-// Loaded in idle after the first mount (or on the first log call): `queued` holds the
-// [level, msg, attrs] the kernel's stub stored until then.
 export function initClientLog(service, queued = []) {
   resource = { 'service.name': service }
   for (const [level, msg, attrs] of queued.splice(0)) emit(level, msg, attrs)

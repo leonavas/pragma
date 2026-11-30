@@ -1,10 +1,3 @@
-//! Single utility table: the generator and the doc read from here.
-//!
-//! Each rule has names (prefix, declarations with `$` in place of the value) and value
-//! sets. Class = `prefix-value`; empty prefix = the value is the class; empty value = the
-//! prefix alone. Table order is CSS output order: within a rule, shorthands (`p`) come
-//! before specifics (`px`, `pt`) so the latter win.
-
 pub enum Vals {
     Spacing,
     Fractions,
@@ -55,7 +48,6 @@ pub const TONES: &[&str] = &[
     "50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950",
 ];
 
-// Tailwind v4 tones: primary = blue, danger = red, success = green, warning = amber.
 #[rustfmt::skip]
 pub const PALETTE: &[(&str, [&str; 11])] = &[
     (
@@ -112,7 +104,6 @@ pub const BREAKPOINTS: &[(&str, &str)] = &[
     ("2xl", "96rem"),
 ];
 
-/// Pseudo-variants in output order. `group-hover` uses the parent selector `.group`.
 pub const PSEUDOS: &[(&str, &str)] = &[
     ("group-hover", ":is(:where(.group):hover *)"),
     ("hover", ":hover"),
@@ -124,7 +115,6 @@ pub const PSEUDOS: &[(&str, &str)] = &[
 
 pub const DARK_SEL: &str = r#":where([data-theme="dark"], [data-theme="dark"] *)"#;
 
-/// Recognized classes that generate no utility CSS.
 pub const MARKERS: &[(&str, &str)] = &[
     ("group", "marks the parent for `group-hover:`"),
     (
@@ -140,13 +130,7 @@ const fn r(
     names: &'static [(&'static str, &'static str)],
     vals: &'static [Vals],
 ) -> Rule {
-    Rule {
-        cat,
-        names,
-        vals,
-        sel: "&",
-        note: "",
-    }
+    rn(cat, names, vals, "")
 }
 
 const fn rn(
@@ -176,15 +160,14 @@ const BORDER_W: Vals = List(&[
 ]);
 const GRID_TPL: &str = "repeat(#, minmax(0, 1fr))";
 
+// Order is cascade order: shorthands (`p`) before specifics (`px`).
 #[rustfmt::skip]
 pub static RULES: &[Rule] = &[
-    // Accessibility, first as in Tailwind v4: the skip link `sr-only focus:not-sr-only focus:fixed
-    // focus:p-2` needs position, inset and spacing utilities to come after not-sr-only (BUG-S-14).
+    // First: `sr-only focus:not-sr-only focus:fixed` needs later utilities to override not-sr-only.
     r(7, &[("", "$")], &[List(&[
         ("sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border-width:0"),
         ("not-sr-only", "position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip-path:none;white-space:normal"),
     ])]),
-    // Layout
     r(0, &[("", "display:$")], &[List(&[
         ("block", "block"), ("inline-block", "inline-block"), ("inline", "inline"),
         ("flex", "flex"), ("inline-flex", "inline-flex"), ("grid", "grid"),
@@ -205,7 +188,6 @@ pub static RULES: &[Rule] = &[
         ("auto", "auto"), ("hidden", "hidden"), ("clip", "clip"), ("visible", "visible"), ("scroll", "scroll"),
     ])]),
     r(0, &[("", "visibility:$")], &[List(&[("visible", "visible"), ("invisible", "hidden")])]),
-    // Flex and grid
     r(1, &[("flex", "flex-direction:$")], &[List(&[
         ("row", "row"), ("row-reverse", "row-reverse"), ("col", "column"), ("col-reverse", "column-reverse"),
     ])]),
@@ -236,7 +218,6 @@ pub static RULES: &[Rule] = &[
     r(1, &[("place-items", "place-items:$")], &[List(&[
         ("start", "start"), ("end", "end"), ("center", "center"), ("stretch", "stretch"),
     ])]),
-    // Spacing
     r(2, &[
         ("p", "padding:$"), ("px", "padding-inline:$"), ("py", "padding-block:$"), ("pt", "padding-top:$"),
         ("pr", "padding-right:$"), ("pb", "padding-bottom:$"), ("pl", "padding-left:$"),
@@ -252,7 +233,6 @@ pub static RULES: &[Rule] = &[
         sel: CHILDREN,
         note: "space between children",
     },
-    // Sizing
     r(3, &[("size", "width:$;height:$")], &[Spacing, Fractions, AUTO_FULL, List(&[("fit", "fit-content")])]),
     r(3, &[("w", "width:$")], &[Spacing, Fractions, AUTO_FULL, List(&[
         ("screen", "100vw"), ("fit", "fit-content"), ("min", "min-content"), ("max", "max-content"),
@@ -277,7 +257,6 @@ pub static RULES: &[Rule] = &[
     r(3, &[("max-h", "max-height:$")], &[Spacing, List(&[
         ("full", "100%"), ("screen", "100vh"), ("dvh", "100dvh"), ("fit", "fit-content"), ("none", "none"),
     ])]),
-    // Typography
     r(4, &[("font", "font-family:$")], &[List(&[
         ("sans", "var(--font-sans)"), ("serif", "var(--font-serif)"), ("mono", "var(--font-mono)"),
     ])]),
@@ -322,14 +301,12 @@ pub static RULES: &[Rule] = &[
     r(4, &[("", "$")], &[List(&[("truncate", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap")])]),
     r(4, &[("line-clamp", "overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:$")], &[Int(1, 3, "#")]),
     r(4, &[("list", "list-style-type:$")], &[List(&[("none", "none"), ("disc", "disc"), ("decimal", "decimal")])]),
-    // Color
     r(5, &[("text", "color:$")], &[Colors]),
     r(5, &[("bg", "background-color:$")], &[Colors]),
     r(5, &[("border", "border-color:$")], &[Colors]),
     r(5, &[("ring", "--tw-ring-color:$")], &[Colors]),
     Rule { cat: 5, names: &[("divide", "border-color:$")], vals: &[Colors], sel: CHILDREN, note: "" },
     r(5, &[("fill", "fill:$"), ("stroke", "stroke:$")], &[Colors]),
-    // Border and effects
     r(6, &[
         ("border", "border-width:$"), ("border-x", "border-inline-width:$"), ("border-y", "border-block-width:$"),
         ("border-t", "border-top-width:$"), ("border-r", "border-right-width:$"),
@@ -375,7 +352,6 @@ pub static RULES: &[Rule] = &[
     r(6, &[("outline", "$")], &[List(&[
         ("none", "outline-style:none"), ("hidden", "outline:2px solid transparent;outline-offset:2px"),
     ])]),
-    // Interaction and accessibility
     r(7, &[("cursor", "cursor:$")], &[List(&[
         ("auto", "auto"), ("default", "default"), ("pointer", "pointer"), ("wait", "wait"), ("text", "text"),
         ("move", "move"), ("not-allowed", "not-allowed"), ("grab", "grab"), ("grabbing", "grabbing"),
@@ -384,7 +360,6 @@ pub static RULES: &[Rule] = &[
     r(7, &[("select", "-webkit-user-select:$;user-select:$")], &[List(&[
         ("none", "none"), ("text", "text"), ("all", "all"), ("auto", "auto"),
     ])]),
-    // Transition and media
     r(8, &[("transition", "transition-property:$;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:var(--tw-duration, 150ms)")], &[List(&[
         ("", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, translate, scale, rotate, filter, backdrop-filter"),
         ("all", "all"),

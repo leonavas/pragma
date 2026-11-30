@@ -31,19 +31,12 @@ options:
   -v, -V, --version   show the version";
 
 pub fn run(args: Vec<String>) -> i32 {
-    let Some((command, rest)) = args.split_first() else {
+    let wants_help = args.iter().any(|a| a == "-h" || a == "--help");
+    let Some((command, rest)) = args.split_first().filter(|(command, _)| *command != "help" && !wants_help) else {
         println!("{HELP}");
         return 0;
     };
-    if rest.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{HELP}");
-        return 0;
-    }
     let result = match command.as_str() {
-        "-h" | "--help" | "help" => {
-            println!("{HELP}");
-            Ok(0)
-        }
         "-v" | "-V" | "--version" => {
             println!("pragma {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
@@ -51,9 +44,9 @@ pub fn run(args: Vec<String>) -> i32 {
         "new" => cmd_new(rest),
         "dev" => cmd_dev(rest),
         "build" => cmd_build(rest),
-        "check" => parse(rest, &[], &["strict"]).and_then(|a| no_positional(&a).and_then(|_| cmd_check(a.flag("strict")))),
+        "check" => cmd_check(rest),
         "serve" => cmd_serve(rest),
-        "upgrade" => parse(rest, &[], &[]).and_then(|a| no_positional(&a)).and_then(|_| cmd_upgrade()),
+        "upgrade" => cmd_upgrade(rest),
         "self-update" => cmd_self_update(rest),
         other => Err(format!("unknown command '{other}'; see `pragma --help`")),
     };
@@ -83,8 +76,6 @@ impl Args {
     }
 }
 
-/// `valued`: options that take a value (`--port 3000`, `--port=3000`); `flags`: options without one
-/// (`--strict`), accepted anywhere, also between an option and its value.
 fn parse(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Args, String> {
     let mut out = Args { positional: Vec::new(), options: HashMap::new(), flags: Vec::new() };
     let is_flag = |arg: &String| arg.strip_prefix("--").is_some_and(|name| flags.contains(&name));
@@ -110,8 +101,25 @@ fn parse(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Args, Strin
     Ok(out)
 }
 
+fn parse_options(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Args, String> {
+    let args = parse(args, valued, flags)?;
+    no_positional(&args)?;
+    Ok(args)
+}
+
+fn no_positional(args: &Args) -> Result<(), String> {
+    match args.positional.first() {
+        Some(extra) => Err(format!("unexpected argument '{extra}'")),
+        None => Ok(()),
+    }
+}
+
+fn current_dir() -> Result<PathBuf, String> {
+    std::env::current_dir().map_err(|e| format!("cannot access current directory: {e}"))
+}
+
 fn app_root() -> Result<PathBuf, String> {
-    let root = std::env::current_dir().map_err(|e| format!("cannot access current directory: {e}"))?;
+    let root = current_dir()?;
     if !root.join("pragma.json").is_file() {
         return Err("pragma.json not found; run the command from the root of a pragma app".into());
     }
@@ -132,17 +140,13 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
         let kept = if created.skipped > 0 { format!(" ({} kept)", created.skipped) } else { String::new() };
         eprintln!("{} directory '{dir}' is not empty; existing files were not overwritten{kept}", report::err().yellow("warning:"));
     }
-    if dir == "." {
-        println!("app created in {dir} ({} files)\n\n  pragma dev", created.written);
-    } else {
-        println!("app created in {dir} ({} files)\n\n  cd {dir}\n  pragma dev", created.written);
-    }
+    let cd = if dir == "." { String::new() } else { format!("  cd {dir}\n") };
+    println!("app created in {dir} ({} files)\n\n{cd}  pragma dev", created.written);
     Ok(0)
 }
 
 fn cmd_dev(args: &[String]) -> Result<i32, String> {
-    let args = parse(args, &["port", "host"], &["cf"])?;
-    no_positional(&args)?;
+    let args = parse_options(args, &["port", "host"], &["cf"])?;
     let port = args.port(5180)?;
     let root = app_root()?;
     if let Some(warning) = upgrade::outdated(&root) {
@@ -153,7 +157,6 @@ fn cmd_dev(args: &[String]) -> Result<i32, String> {
     Ok(runtime()?.block_on(dev::run(root, &args.host(), port, cf_config)))
 }
 
-/// `None`: no `--explain`; `Some(None)`: explain every route; `Some(Some(route))`: one route.
 fn explain_arg(args: &Args) -> Result<Option<Option<String>>, String> {
     if !args.flag("explain") {
         no_positional(args)?;
@@ -197,7 +200,8 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
     }
 }
 
-fn cmd_check(strict: bool) -> Result<i32, String> {
+fn cmd_check(args: &[String]) -> Result<i32, String> {
+    let strict = parse_options(args, &[], &["strict"])?.flag("strict");
     let root = app_root()?;
     let mut diagnostics: Vec<_> = upgrade::outdated(&root).into_iter().collect();
     diagnostics.extend(pragma_compiler::check(&root));
@@ -209,7 +213,8 @@ fn cmd_check(strict: bool) -> Result<i32, String> {
     Ok(status)
 }
 
-fn cmd_upgrade() -> Result<i32, String> {
+fn cmd_upgrade(args: &[String]) -> Result<i32, String> {
+    parse_options(args, &[], &[])?;
     let root = app_root()?;
     let version = env!("CARGO_PKG_VERSION");
     let prev = upgrade::installed_version(&root);
@@ -228,10 +233,11 @@ fn cmd_upgrade() -> Result<i32, String> {
     } else {
         "files outside .pragma/ were not touched"
     };
-    match prev {
-        Some(from) if from != version => println!(".pragma/ upgraded from {from} to {version} ({} file(s) changed); {untouched}", changes.len()),
-        _ => println!(".pragma/ upgraded to pragma {version} ({} file(s) changed); {untouched}", changes.len()),
-    }
+    let span = match prev {
+        Some(from) if from != version => format!("from {from} to {version}"),
+        _ => format!("to pragma {version}"),
+    };
+    println!(".pragma/ upgraded {span} ({} file(s) changed); {untouched}", changes.len());
     Ok(0)
 }
 
@@ -255,7 +261,14 @@ fn check_status(diagnostics: &mut [pragma_diag::Diagnostic], strict: bool) -> i3
     diagnostics.iter().any(|d| d.severity == pragma_diag::Severity::Error) as i32
 }
 
-/// Ctrl+C or SIGTERM: both must stop the child node process.
+fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() { walk_files(&path, out) } else { out.push(path) }
+    }
+}
+
 pub async fn shutdown() {
     #[cfg(unix)]
     {
@@ -270,11 +283,10 @@ pub async fn shutdown() {
 }
 
 fn cmd_serve(args: &[String]) -> Result<i32, String> {
-    let args = parse(args, &["port", "host"], &[])?;
-    no_positional(&args)?;
+    let args = parse_options(args, &["port", "host"], &[])?;
     let port = args.port(3000)?;
     let host = args.host();
-    let root = std::env::current_dir().map_err(|e| format!("cannot access current directory: {e}"))?;
+    let root = current_dir()?;
     let client = root.join(DIST).join(CLIENT);
     if !client.is_dir() {
         return Err(format!("{DIST}/{CLIENT} does not exist; run `pragma build` first"));
@@ -292,13 +304,6 @@ fn cmd_serve(args: &[String]) -> Result<i32, String> {
         node.stop().await;
         Ok(0)
     })
-}
-
-fn no_positional(args: &Args) -> Result<(), String> {
-    match args.positional.first() {
-        Some(extra) => Err(format!("unexpected argument '{extra}'")),
-        None => Ok(()),
-    }
 }
 
 #[cfg(test)]

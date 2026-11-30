@@ -1,5 +1,3 @@
-//! Lightweight JS reading: just enough to find imports and some exports.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Ident,
@@ -17,11 +15,9 @@ struct Tok {
 
 #[derive(Debug, Clone)]
 pub struct Import {
-    /// Range of the string content (without quotes).
     pub start: usize,
     pub end: usize,
     pub spec: String,
-    /// `import('x')`: loaded on demand, outside modulepreload.
     pub dynamic: bool,
 }
 
@@ -32,7 +28,6 @@ const REGEX_AFTER: &[&str] = &[
 fn tokens(src: &str) -> Vec<Tok> {
     let b = src.as_bytes();
     let mut out: Vec<Tok> = Vec::new();
-    // brace depth of each open `${`
     let mut tpl: Vec<u32> = Vec::new();
     let mut depth: u32 = 0;
     let mut i = 0;
@@ -105,7 +100,7 @@ fn tokens(src: &str) -> Vec<Tok> {
                 i += 1;
             }
             i += 1;
-            while i < b.len() && (b[i].is_ascii_alphanumeric()) {
+            while i < b.len() && b[i].is_ascii_alphanumeric() {
                 i += 1;
             }
             out.push(Tok { kind: Kind::Other, start: s, end: i.min(b.len()) });
@@ -138,6 +133,10 @@ fn text<'a>(src: &'a str, t: &Tok) -> &'a str {
     &src[t.start..t.end]
 }
 
+fn after_dot(src: &str, toks: &[Tok], i: usize) -> bool {
+    i > 0 && text(src, &toks[i - 1]) == "."
+}
+
 fn is_plain_template(src: &str, t: &Tok) -> bool {
     let s = text(src, t);
     s.len() >= 2 && s.starts_with('`') && s.ends_with('`')
@@ -152,7 +151,7 @@ pub fn imports(src: &str) -> Vec<Import> {
     let mut out = Vec::new();
     let is = |i: usize, s: &str| toks.get(i).is_some_and(|t| text(src, t) == s);
     for (i, t) in toks.iter().enumerate() {
-        if t.kind != Kind::Ident || (i > 0 && is(i - 1, ".")) {
+        if t.kind != Kind::Ident || after_dot(src, &toks, i) {
             continue;
         }
         let word = text(src, t);
@@ -169,9 +168,10 @@ pub fn imports(src: &str) -> Vec<Import> {
         }
         if word == "import" && text(src, next) == "(" {
             if let (Some(s), true) = (toks.get(i + 2), is(i + 3, ")"))
-                && (s.kind == Kind::Str || is_plain_template(src, s)) {
-                    out.push(str_import(src, s, true));
-                }
+                && (s.kind == Kind::Str || is_plain_template(src, s))
+            {
+                out.push(str_import(src, s, true));
+            }
             continue;
         }
         if word == "import" && text(src, next) == "." {
@@ -194,15 +194,13 @@ pub fn imports(src: &str) -> Vec<Import> {
     out
 }
 
-/// App code (client): each `import(…)` goes through the kernel's `__pragmaImport` (deploys.md), so a
-/// chunk a deploy removed reloads the tab and replays the event before the app's own `catch` runs.
-/// The literal `import(…)` stays inside, so the bundler still splits the chunk.
+// The literal `import(…)` stays inside, so the bundler still splits the chunk.
 pub fn wrap_dynamic_imports(src: &str) -> String {
     let toks = tokens(src);
     let mut out = String::with_capacity(src.len() + 64);
     let mut last = 0;
     for (i, t) in toks.iter().enumerate() {
-        let call = t.kind == Kind::Ident && text(src, t) == "import" && !(i > 0 && text(src, &toks[i - 1]) == ".") && toks.get(i + 1).is_some_and(|n| text(src, n) == "(");
+        let call = t.kind == Kind::Ident && text(src, t) == "import" && !after_dot(src, &toks, i) && toks.get(i + 1).is_some_and(|n| text(src, n) == "(");
         if !call || t.start < last {
             continue;
         }
@@ -235,17 +233,16 @@ pub fn has_module_syntax(src: &str) -> bool {
         let word = text(src, t);
         t.kind == Kind::Ident
             && (word == "import" || word == "export")
-            && (i == 0 || text(src, &toks[i - 1]) != ".")
+            && !after_dot(src, &toks, i)
             && toks.get(i + 1).is_some_and(|n| !matches!(text(src, n), "(" | "."))
     })
 }
 
-/// Directly exported name: `export [async] function n`, `export const|let|var n`.
 pub fn exports(src: &str) -> Vec<(String, Option<String>)> {
     let toks = tokens(src);
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
-        if text(src, t) != "export" || (i > 0 && text(src, &toks[i - 1]) == ".") {
+        if text(src, t) != "export" || after_dot(src, &toks, i) {
             continue;
         }
         let mut j = i + 1;

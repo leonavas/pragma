@@ -14,7 +14,6 @@ fn has(code: &str, want: &str) {
     assert!(code.contains(want), "missing {want:?} in:\n{code}");
 }
 
-/// The output must be a valid module.
 #[track_caller]
 fn parses(code: &str) {
     let diags = pragma_jslint::lint(Path::new("lib/x.js"), code);
@@ -36,7 +35,6 @@ fn counter_from_the_proposal() {
     has(code, "function reset() { $.count = $.start }");
     has(code, "return { atMinimum, atStart, decrease, increase, reset }");
     parses(code);
-    // line numbers are kept: header on line 1, return after the last line
     assert_eq!(code.lines().position(|l| l.contains("$.count = $.start")), Some(3));
     assert_eq!(s.info.props, ["start", "step"]);
     assert_eq!(s.info.lets, ["count"]);
@@ -64,7 +62,6 @@ fn pragma_imports_become_services_and_other_imports_are_hoisted() {
     let s = component(src);
     assert!(s.diags.is_empty(), "{:#?}", s.diags);
     let code = &s.code;
-    // imports stay on their lines; the factory opens after the last one
     assert!(code.starts_with("import { formatPrice } from '../../utils/money.js'\n; export default function ($, $pragma) {"), "{code}");
     assert!(!code.contains("from 'pragma'"), "{code}");
     has(code, "await $pragma.call('like')");
@@ -118,7 +115,6 @@ fn script_structure_errors() {
     for (src, want) in cases {
         let s = component(src);
         assert!(s.diags.iter().any(|d| d.rule == "js/component-script" && d.message.contains(want)), "{src}: {:#?}", s.diags);
-        // not rewritten, except that `pragma` imports go (no second error from the module graph)
         let expected: String = src.lines().map(|l| if l.contains("from 'pragma'") { "\n".to_string() } else { format!("{l}\n") }).collect();
         assert_eq!(s.code, expected, "a script with errors is not rewritten");
     }
@@ -167,8 +163,7 @@ fn data_read_at_the_top_level() {
 fn stale_derived_values() {
     let s = component("export let step = 1\nlet count = 0\nlet doubled = count * 2\nconst title = 'Count ' + count\nconst big = step * 10\nlet start = step\nlet max = 10\nconst limit = max\nconst label = () => 'n ' + count\nlet seed = count\nfunction reset() { seed = 0 }\nlet names = [1].map(n => n + count)\n");
     let got: Vec<u32> = s.diags.iter().filter(|d| d.rule == "js/stale-derived").map(|d| d.line).collect();
-    // doubled, title, big, start, limit (max is a let: state); not label (a function), seed
-    // (assigned later) nor names (reads count only inside a callback: not flagged)
+    // not flagged: max (state), label (function), seed (assigned later), names (read in a callback)
     assert_eq!(got, [3, 4, 5, 6, 8], "{:#?}", s.diags);
     let doubled = &s.diags[0].message;
     assert!(doubled.contains("`doubled` reads `count` once") && doubled.contains("const doubled = () => count * 2"), "{doubled}");
@@ -199,7 +194,6 @@ fn several_errors_in_one_pass() {
     found.sort();
     found.dedup();
     assert_eq!(found, ["js/component-script", "js/derived-call", "js/prop-write", "js/stale-derived", "js/top-level-data"], "{:#?}", s.diags);
-    // the names stay known, so the HTML checks still run (only the old API hides them)
     assert!(!s.info.incomplete && s.info.declares("old") && s.info.declares("products"));
     assert!(component("export const state = () => ({})\n").info.incomplete);
 }

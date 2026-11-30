@@ -326,6 +326,37 @@ test('hashed assets from env.ASSETS are immutable; other files keep their cache-
   assert.notEqual(await cache('/assets/fonts/missing.woff2'), 'public, max-age=31536000, immutable')
 })
 
+test('a missing hashed asset is a bare no-store 404 with the build; other paths keep the 404 page', async (t) => {
+  capture(t)
+  let busy = 1
+  const env = {
+    ASSETS: {
+      fetch: async (req) => {
+        const path = new URL(req.url).pathname
+        if (path === '/assets/busy-1.js' && busy--) return new Response(null, { status: 503 })
+        if (path === '/assets/busy-1.js') return new Response('ok')
+        if (path === '/assets/clip-1.mp4') return new Response(null, { status: 416, headers: { 'content-range': 'bytes */10' } })
+        return new Response('<h1>Page not found</h1>', { status: 404, headers: { 'content-type': 'text/html' } })
+      },
+    },
+  }
+  const built = createHandler({ routes, build: 'b1' })
+  const asset = await built.fetch(new Request('http://x/assets/gone-1234abcd.js'), env)
+  assert.equal(asset.status, 404)
+  assert.equal(asset.headers.get('cache-control'), 'no-store')
+  assert.equal(asset.headers.get('x-pragma-build'), 'b1')
+  assert.equal(await asset.text(), '')
+  const page = await built.fetch(new Request('http://x/nothing'), env)
+  assert.equal(page.status, 404)
+  assert.match(await page.text(), /Page not found/)
+  const retried = await built.fetch(new Request('http://x/assets/busy-1.js'), env)
+  assert.equal(retried.status, 200)
+  assert.equal(await retried.text(), 'ok')
+  const range = await built.fetch(new Request('http://x/assets/clip-1.mp4', { headers: { range: 'bytes=99-' } }), env)
+  assert.equal(range.status, 416)
+  assert.equal(range.headers.get('content-range'), 'bytes */10')
+})
+
 test('per-request span continues the incoming traceparent', async (t) => {
   const lines = capture(t)
   const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
@@ -590,13 +621,11 @@ test('platform helpers db, kv, files are passed to load and actions and undefine
     service: 'web',
   })
 
-  // Absent bindings -> db, kv, files are undefined
   const absentData = await (await h.fetch(new Request('http://x/_data/items/1'), {})).json()
   assert.deepEqual(absentData, { data: { present: false, hasEnv: true } })
   const absentAction = await (await h.fetch(new Request('http://x/_action/items/1/save', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }), {})).json()
   assert.deepEqual(absentAction, { present: false })
 
-  // Present bindings (using BUCKET alias for files)
   const env = { DB: d1, KV: kvBinding, BUCKET: r2Binding }
   const dataRes = await (await h.fetch(new Request('http://x/_data/items/42'), env)).json()
   assert.deepEqual(dataRes, {
@@ -605,7 +634,6 @@ test('platform helpers db, kv, files are passed to load and actions and undefine
   const actionRes = await (await h.fetch(new Request('http://x/_action/items/42/save', { method: 'POST', body: JSON.stringify({ name: 'x' }), headers: { 'content-type': 'application/json' } }), env)).json()
   assert.deepEqual(actionRes, { present: true, success: true, last: null, file: null })
 
-  // SSR load also receives db, kv, files
   const ssrRes = await h.fetch(new Request('http://x/items/9'), { DB: d1, KV: kvBinding, FILES: r2Binding })
   assert.equal(ssrRes.status, 200)
   const ssrHtml = await ssrRes.text()

@@ -1,7 +1,3 @@
-//! Reading CSS text: strings, comments, `()`/`[]` nesting, at-rule names and `var()` names.
-
-/// Index after the string or comment that starts at `i`, if one starts there. A string ends at its
-/// closing quote (a backslash escapes the next byte); an open one or an open comment runs to the end.
 fn skip_string_or_comment(s: &str, i: usize) -> Option<usize> {
     let b = s.as_bytes();
     match b[i] {
@@ -21,8 +17,6 @@ fn skip_string_or_comment(s: &str, i: usize) -> Option<usize> {
     }
 }
 
-/// Bytes of `s` outside strings, comments and `()`/`[]`, with their offsets. An opening `(` or `[`
-/// at the top level is included; what it holds and its closing byte are not.
 pub(crate) fn top_level(s: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let b = s.as_bytes();
     let (mut i, mut depth) = (0, 0i32);
@@ -50,7 +44,6 @@ pub(crate) fn top_level(s: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     })
 }
 
-/// First of `chars` at the top level (see [`top_level`]).
 pub(crate) fn find_top(s: &str, chars: &[char]) -> Option<usize> {
     top_level(s).find(|(_, c)| chars.contains(&(*c as char))).map(|(i, _)| i)
 }
@@ -66,13 +59,42 @@ pub(crate) fn split_top(s: &str, sep: char) -> Vec<&str> {
     parts
 }
 
-/// Index of the `}` closing the `{` at `open` (or the end).
+pub(crate) enum Item<'a> {
+    Text(&'a str),
+    Statement(&'a str),
+    Block { prelude: &'a str, body: &'a str, closed: bool },
+}
+
+pub(crate) fn items(css: &str) -> Vec<Item<'_>> {
+    let mut out = Vec::new();
+    let mut rest = css;
+    while !rest.is_empty() {
+        let ws = rest.len() - rest.trim_start().len();
+        if ws > 0 {
+            out.push(Item::Text(&rest[..ws]));
+            rest = &rest[ws..];
+            continue;
+        }
+        let Some(open) = find_top(rest, &['{', ';']) else {
+            out.push(Item::Text(rest));
+            break;
+        };
+        if rest.as_bytes()[open] == b';' {
+            out.push(Item::Statement(&rest[..=open]));
+            rest = &rest[open + 1..];
+            continue;
+        }
+        let close = block_end(rest, open);
+        out.push(Item::Block { prelude: &rest[..open], body: &rest[open + 1..close.min(rest.len())], closed: close < rest.len() });
+        rest = &rest[(close + 1).min(rest.len())..];
+    }
+    out
+}
+
 pub(crate) fn block_end(s: &str, open: usize) -> usize {
     open + 1 + block_end_with(&s[open + 1..], '{', '}')
 }
 
-/// Index of the `close` matching an already opened `open`, in `s` (or `s.len()`). Only `open` and
-/// `close` count, outside strings and comments.
 pub(crate) fn block_end_with(s: &str, open: char, close: char) -> usize {
     let b = s.as_bytes();
     let (mut depth, mut i) = (0i32, 0);
@@ -94,7 +116,6 @@ pub(crate) fn block_end_with(s: &str, open: char, close: char) -> usize {
     b.len()
 }
 
-/// Byte ranges of the compound selectors (split at the top-level combinators), in order.
 pub(crate) fn compounds(s: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = None::<usize>;
@@ -113,7 +134,6 @@ pub(crate) fn compounds(s: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Lowercase name of the at-rule that `prelude` starts (`@media (…)` → `media`).
 pub(crate) fn at_name(prelude: &str) -> Option<String> {
     let at = prelude.trim_start().strip_prefix('@')?;
     Some(at.split(|c: char| c.is_whitespace() || c == '{' || c == '(').next().unwrap_or("").to_ascii_lowercase())
@@ -130,7 +150,6 @@ pub(crate) fn strip_comments(css: &str) -> String {
     out
 }
 
-/// The name in each `var(` of `css` (`--x` in `var( --x, 1px)`), as written.
 pub(crate) fn var_names(css: &str) -> impl Iterator<Item = &str> {
     css.match_indices("var(").map(|(i, _)| {
         let after = css[i + 4..].trim_start();

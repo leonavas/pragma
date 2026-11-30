@@ -10,9 +10,10 @@ const beacons = []
 let mod
 
 before(async () => {
+  globalThis.self = globalThis
   globalThis.addEventListener = (type, fn) => (listeners[type] = fn)
   globalThis.location = { pathname: '/shop/1' }
-  globalThis.document = { visibilityState: 'visible' }
+  globalThis.document = { visibilityState: 'visible', documentElement: { dataset: {} } }
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     value: { sendBeacon: (url, blob) => (beacons.push({ url, blob }), true) },

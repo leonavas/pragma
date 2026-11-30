@@ -1,5 +1,5 @@
 use crate::specifier::{is_package, is_workers_module, node_builtin_message, workers_module_message};
-use crate::{LineIndex, legacy, parse, static_specifier};
+use crate::{Finding, LineIndex, legacy, parse, static_specifier, syntax_errors};
 use oxc_allocator::Allocator;
 use oxc_ast::Comment;
 use oxc_ast::ast::{
@@ -28,8 +28,6 @@ const VAGUE: &[&str] = &[
 ];
 const DIGIT_OK: &[&str] = &["base64", "sha1", "sha256", "md5", "utf8", "i18n"];
 
-// A single trailing digit marks a numbered copy (`item2`, `x1`). Longer numbers
-// (`pode42`, `ec141`) and dimension pairs (`12x36`, `5x2`) are domain terms.
 fn copy_suffix(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     let n = bytes.len();
@@ -52,16 +50,7 @@ fn vague_name(name: &str, short_ok: bool) -> bool {
 pub fn lint(path: &Path, source: &str) -> Vec<Diagnostic> {
     let allocator = Allocator::default();
     let ret = parse(&allocator, source);
-    let mut found: Vec<(u32, &'static str, String)> = Vec::new();
-
-    for err in ret.diagnostics.errors() {
-        let offset = err.labels.first().map_or(0, |l| l.offset());
-        found.push((
-            offset,
-            RULE_SYNTAX,
-            format!("not plain JS (ES module): {}", err.message),
-        ));
-    }
+    let mut found: Vec<Finding> = syntax_errors(&ret).map(|(offset, message)| (offset, RULE_SYNTAX, format!("not plain JS (ES module): {message}"))).collect();
 
     let mut linter = Linter {
         server: is_server_file(path),
@@ -75,15 +64,7 @@ pub fn lint(path: &Path, source: &str) -> Vec<Diagnostic> {
         check_comment(source, comment, &mut found);
     }
 
-    let lines = LineIndex::new(source);
-    found.sort_by_key(|f| f.0);
-    found
-        .into_iter()
-        .map(|(offset, rule, message)| {
-            let (line, column) = lines.position(source, offset);
-            Diagnostic::error(path, line, column, rule, message)
-        })
-        .collect()
+    LineIndex::new(source).diagnostics(path, found)
 }
 
 fn is_server_file(path: &Path) -> bool {
@@ -109,7 +90,7 @@ struct Linter<'c> {
     middleware: bool,
     short_ok: bool,
     concise_arrow: bool,
-    found: &'c mut Vec<(u32, &'static str, String)>,
+    found: &'c mut Vec<Finding>,
 }
 
 impl Linter<'_> {
@@ -120,8 +101,8 @@ impl Linter<'_> {
         }
     }
 
-    fn report(&mut self, span: Span, rule: &'static str, message: String) {
-        self.found.push((span.start, rule, message));
+    fn report(&mut self, span: Span, rule: &'static str, message: impl Into<String>) {
+        self.found.push((span.start, rule, message.into()));
     }
 
     fn check_member(&mut self, name: &str, span: Span, object: &Expression) {
@@ -147,7 +128,7 @@ impl Linter<'_> {
                 format!("`{name}` is only allowed in the runtime (.pragma/); markup lives in .html"),
             ),
             "console" if matches!(object_name, Some("globalThis" | "window" | "self")) => {
-                self.report(span, RULE_CONSOLE, console_message());
+                self.report(span, RULE_CONSOLE, CONSOLE_MESSAGE);
             }
             _ => {}
         }
@@ -161,14 +142,10 @@ impl Linter<'_> {
         {
             return;
         }
-        let message = if specifier.starts_with("node:") {
+        let message = if specifier.starts_with("node:") || is_workers_module(specifier) {
             if !self.server {
-                self.report(span, RULE_PACKAGE, node_builtin_message(specifier));
-            }
-            return;
-        } else if is_workers_module(specifier) {
-            if !self.server {
-                self.report(span, RULE_PACKAGE, workers_module_message(specifier));
+                let message = if is_workers_module(specifier) { workers_module_message(specifier) } else { node_builtin_message(specifier) };
+                self.report(span, RULE_PACKAGE, message);
             }
             return;
         } else if specifier.starts_with("http:")
@@ -189,9 +166,8 @@ impl Linter<'_> {
         self.report(span, RULE_IMPORT, message);
     }
 }
-fn console_message() -> String {
-    "`console` is not allowed; use `log` (`import { log } from 'pragma'`, or .pragma/log.js outside scripts)".to_string()
-}
+
+const CONSOLE_MESSAGE: &str = "`console` is not allowed; use `log` (`import { log } from 'pragma'`, or .pragma/log.js outside scripts)";
 
 impl<'a> Visit<'a> for Linter<'_> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
@@ -212,8 +188,8 @@ impl<'a> Visit<'a> for Linter<'_> {
 
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
         let is_function = it.method || matches!(it.value, Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_));
-        if is_function && let Some(name) = it.key.static_name().and_then(|n| n.as_str().map(str::to_string)) {
-            self.check_name(&name, it.key.span());
+        if is_function && let Some(name) = it.key.static_name() && let Some(name) = name.as_str() {
+            self.check_name(name, it.key.span());
         }
         walk::walk_object_property(self, it);
     }
@@ -234,32 +210,19 @@ impl<'a> Visit<'a> for Linter<'_> {
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if it.name.as_str() == "console" {
-            self.report(it.span, RULE_CONSOLE, console_message());
+            self.report(it.span, RULE_CONSOLE, CONSOLE_MESSAGE);
         }
     }
 
-    // Server strings may hold markup that never reaches the page DOM: e-mail bodies, LLM prompts.
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
         if !self.server && it.value.as_str().is_some_and(has_markup) {
-            self.report(
-                it.span,
-                RULE_HTML,
-                "string with HTML markup; markup lives in .html".to_string(),
-            );
+            self.report(it.span, RULE_HTML, "string with HTML markup; markup lives in .html");
         }
     }
 
     fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
-        if self.server {
-            walk::walk_template_literal(self, it);
-            return;
-        }
-        if let Some(quasi) = it.quasis.iter().find(|q| has_markup(q.value.raw.as_str())) {
-            self.report(
-                quasi.span,
-                RULE_HTML,
-                "template literal with HTML markup; markup lives in .html".to_string(),
-            );
+        if !self.server && let Some(quasi) = it.quasis.iter().find(|q| has_markup(q.value.raw.as_str())) {
+            self.report(quasi.span, RULE_HTML, "template literal with HTML markup; markup lives in .html");
         }
         walk::walk_template_literal(self, it);
     }
@@ -282,14 +245,13 @@ impl<'a> Visit<'a> for Linter<'_> {
             None => self.report(
                 it.source.span(),
                 RULE_IMPORT,
-                "`import()` needs a quoted path or package name (`import('./chart.js')`, `import('dayjs')`); the build cannot follow a computed specifier".to_string(),
+                "`import()` needs a quoted path or package name (`import('./chart.js')`, `import('dayjs')`); the build cannot follow a computed specifier",
             ),
         }
         walk::walk_import_expression(self, it);
     }
 }
 
-/// Markup heuristic: `<tag` followed by space, `>` or `/`; `</tag`; `<!--`; `<!doctype`.
 fn has_markup(s: &str) -> bool {
     let b = s.as_bytes();
     (0..b.len()).any(|i| {
@@ -340,7 +302,7 @@ const TYPED_TAGS: &[&str] = &[
     "augments",
 ];
 
-fn check_comment(source: &str, comment: &Comment, found: &mut Vec<(u32, &'static str, String)>) {
+fn check_comment(source: &str, comment: &Comment, found: &mut Vec<Finding>) {
     let span = comment.content_span();
     let text = &source[span.start as usize..span.end as usize];
     let b = text.as_bytes();
@@ -367,11 +329,6 @@ fn check_comment(source: &str, comment: &Comment, found: &mut Vec<(u32, &'static
         }
     }
     if found.len() == before {
-        found.push((comment.span.start, RULE_COMMENT, comment_message()));
+        found.push((comment.span.start, RULE_COMMENT, "comments are not allowed; the code is the documentation: clear names and small functions".to_string()));
     }
 }
-
-fn comment_message() -> String {
-    "comments are not allowed; the code is the documentation: clear names and small functions".to_string()
-}
-

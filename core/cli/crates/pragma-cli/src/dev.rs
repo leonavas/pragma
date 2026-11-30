@@ -3,7 +3,7 @@ use crate::node::Node;
 use crate::report::{self, diagnostics_json, print_diagnostics};
 use crate::server::{self, Event, Mode, Site};
 use notify::{EventKind, RecursiveMode, Watcher};
-use pragma_compiler::{BuildOptions, BuildReport};
+use pragma_compiler::BuildOptions;
 use pragma_diag::{Diagnostic, Severity};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,6 @@ use pragma_compiler::layout::{CLIENT, DIST, NODE_ENTRY};
 const DEBOUNCE: Duration = Duration::from_millis(30);
 const IGNORED_DIRS: [&str; 5] = [".pragma", DIST, "node_modules", ".git", ".wrangler"];
 
-/// `cf_config`: `pragma dev --cf`, Cloudflare bindings from that wrangler config.
 pub async fn run(root: PathBuf, host: &str, port: u16, cf_config: Option<PathBuf>) -> i32 {
     let out = root.join(DEV_OUT);
     let site = Site::new(out.join(CLIENT), Mode::Dev);
@@ -55,20 +54,12 @@ pub async fn run(root: PathBuf, host: &str, port: u16, cf_config: Option<PathBuf
                 let names: Vec<_> = batch.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect();
                 println!("{}", report::out().dim(&format!("changed: {}", names.join(", "))));
                 let ok = rebuild(&root, &out, &site).await;
-                // the build writes its outputs even with errors elsewhere: node must serve the same
-                // build as the client files, or a new page's `load` answers 404 (BUG-S-8)
+                // sync node even on errors: the build still wrote its outputs, else a new page's `load` 404s
                 node.sync(&site).await;
-                if !ok {
-                    failed = true;
-                    continue;
+                if ok {
+                    site.send(if css_only && !failed { Event::Css } else { Event::Reload });
                 }
-                // after an error the page may be stale beyond the CSS
-                if css_only && !failed {
-                    site.send(Event::Css);
-                } else {
-                    site.send(Event::Reload);
-                }
-                failed = false;
+                failed = !ok;
             }
             _ = &mut ctrl_c => break,
         }
@@ -84,12 +75,9 @@ pub fn display_host(host: &str) -> &str {
 async fn rebuild(root: &Path, out: &Path, site: &Site) -> bool {
     let started = Instant::now();
     let opts = BuildOptions { root: root.to_path_buf(), out_dir: out.to_path_buf(), mode: pragma_compiler::Mode::Dev };
-    let result = tokio::task::spawn_blocking(move || pragma_compiler::build(&opts)).await;
-    let result: Result<BuildReport, Vec<Diagnostic>> = match result {
-        Ok(r) => r,
-        Err(e) => Err(vec![Diagnostic::error(root, 0, 0, "internal", format!("compiler crashed: {e}"))]),
-    };
-    // routes follow the files on disk, also after a build with errors
+    let result = tokio::task::spawn_blocking(move || pragma_compiler::build(&opts))
+        .await
+        .unwrap_or_else(|e| Err(vec![Diagnostic::error(root, 0, 0, "internal", format!("compiler crashed: {e}"))]));
     site.reload_manifest();
     match result {
         Ok(report) => {
@@ -145,7 +133,7 @@ fn ignored(root: &Path, path: &Path) -> bool {
     is_editor_temp_file(&rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
 }
 
-/// Backups (`x~`), vim swap files and the file vim writes to probe a folder (`4913`), emacs locks.
+// `4913`: the file vim writes to probe a folder
 fn is_editor_temp_file(name: &str) -> bool {
     name.ends_with('~') || name.ends_with(".swp") || name.ends_with(".swx") || name.starts_with(".#") || name == "4913"
 }

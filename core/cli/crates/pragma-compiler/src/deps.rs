@@ -111,19 +111,14 @@ impl Deps {
         }
         Ok(full)
     }
-}
 
-impl Deps {
-    /// A server import of a package file that is WebAssembly (`highs/runtime` -> `highs.wasm`).
     pub fn resolve_server_wasm(&self, from: &Path, spec: &str) -> Option<PathBuf> {
         let full = self.server_resolver.resolve(self.root.join(from), spec).ok()?.into_path_buf();
         let rel = full.strip_prefix(&self.root).ok()?;
-        rel.extension().is_some_and(|e| e == "wasm").then(|| rel.to_path_buf())
+        crate::is_wasm(rel).then(|| rel.to_path_buf())
     }
 }
 
-/// Output path of a source file: packages under `npm/`, the framework under `core/` wherever the
-/// app keeps it (the runtime and the worker import it from there).
 pub fn asset_path(rel: &str) -> String {
     if let Some(rest) = rel.strip_prefix("node_modules/") {
         format!("npm/{rest}")

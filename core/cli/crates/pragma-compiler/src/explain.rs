@@ -1,5 +1,3 @@
-//! `pragma build --explain`: the construct that pulled each runtime module into a route, and the
-//! chunks of its first load.
 use crate::kernel::{Origin, Uses};
 use crate::project::Project;
 use crate::{PageOut, html};
@@ -7,10 +5,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pull {
-    /// `kernel` or a runtime file (`list.js`, `overlay.js`).
     pub module: String,
     pub file: PathBuf,
-    /// 0: the file as a whole.
     pub line: u32,
     pub construct: String,
 }
@@ -19,13 +15,11 @@ pub struct Pull {
 pub struct ChunkReport {
     pub url: String,
     pub gzip_bytes: u64,
-    /// What it bundles: `kernel`, runtime files (`list.js`) and app or npm modules by path.
     pub contents: Vec<String>,
 }
 
 const KERNEL_FILES: &[&str] = &["page.js", "dom.js", "state.js"];
 
-/// Names of bundled modules: the kernel files as one `kernel`, other runtime files by name.
 pub fn contents(framework: &Path, modules: &[PathBuf]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for m in modules {
@@ -49,7 +43,6 @@ fn whole(module: &str, file: &Path, construct: impl Into<String>) -> Pull {
     Pull { module: module.into(), file: file.to_path_buf(), line: 0, construct: construct.into() }
 }
 
-/// First `<dialog>` or `[popover]`: they make the route load `overlay.js` at start.
 pub fn overlay_origin(nodes: &[html::Node]) -> Option<Origin> {
     nodes.iter().find_map(|n| {
         let html::Node::Element(e) = n else { return None };
@@ -63,7 +56,6 @@ pub fn overlay_origin(nodes: &[html::Node]) -> Option<Origin> {
     })
 }
 
-/// The kernel, then each per-use module in the order of the entry, then `overlay.js`.
 pub fn pulls(p: &Project, o: &PageOut, uses: &Uses, stores: &[(String, PathBuf, bool)]) -> Vec<Pull> {
     let origins = &o.scan.origins;
     let kernel = origins

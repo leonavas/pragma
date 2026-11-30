@@ -119,8 +119,6 @@ export function cssValue(v, unsafe) {
   return /[;{}<]/.test(v) ? unsafe(v) : v
 }
 
-// A value saved by another build (or another tab) fits a key when the key's current value has the
-// same kind; a key that starts null or undefined takes any value.
 export const sameKind = (d, v) => d == null || (v != null && typeof v === typeof d && Array.isArray(v) === Array.isArray(d))
 
 export function isPlain(v) {

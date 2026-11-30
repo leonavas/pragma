@@ -61,8 +61,6 @@ export function render(ops, scope, ctx = {}) {
   return run(ops, scopeOf(scope), { outer: [], instance: () => null, ...ctx }, { done: null })
 }
 
-// `chain.done` (if/elif/else and for/empty): true = a branch was rendered, false = none, null = decided
-// on the client. A `slot` op shares its siblings' chain.
 function run(ops, scope, ctx, chain) {
   let out = ''
   for (const op of ops) {
@@ -208,7 +206,6 @@ export function renderPage(ops, scope, { page, components = {}, log } = {}) {
   return renderWith(ops, scope, serverServices(scope, log), page, components)
 }
 
-// The build renders each prebuilt page once, without a request: data, params, query, page and layout stay to the browser.
 export function prerender(ops, { page, components = {} } = {}) {
   return renderWith(ops, {}, buildServices(), page, components)
 }
@@ -248,7 +245,7 @@ function headValue(scope, value) {
 
 const JSON_LD = /(<script\b[^>]*\btype="application\/ld\+json"[^>]*>)([^]*?)(<\/script>)/gi
 
-// A value inside a JSON string: JSON-escaped, and `<` too, so it can never close the <script>.
+// JSON-escaped, `<` too, so it can never close the <script>.
 function jsonValue(scope, path) {
   try {
     const v = resolve(scope, path)

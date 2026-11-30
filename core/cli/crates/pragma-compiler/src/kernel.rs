@@ -1,38 +1,29 @@
-//! Kernel per route (core/proposals/kernel-per-route.md): what a route uses (§4), its descriptors
-//! (§5), the build `disabled` of JS-only controls (§6) and its entry module (§3.1).
-use crate::compile::{BUILD_DISABLED, DESC, moves_to_descriptor};
+use crate::compile::{BUILD_DISABLED, BodyTable, DESC, moves_to_descriptor};
 use crate::directive::{self, Arg, Dir, INTERP};
-use crate::html::{Attr, Element, Node, Pos};
+use crate::html::{Attr, Element, Node, Pos, each_element};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Inline in every page's head: `html[data-view-transition]` while a cross-document transition runs (§3.4).
 pub const VT: &str = "<script>addEventListener('pageswap',e=>{const v=e.viewTransition;if(!v)return;e.activation&&e.activation.navigationType==='traverse'?(v.ready.catch(()=>{}),v.skipTransition()):document.documentElement.setAttribute('data-view-transition','')});addEventListener('pagereveal',e=>{const v=e.viewTransition,h=document.documentElement;if(v&&navigation.activation&&navigation.activation.navigationType==='traverse')return v.ready.catch(()=>{}),v.skipTransition();if(v)h.setAttribute('data-view-transition',''),v.finished.finally(()=>h.removeAttribute('data-view-transition'))});addEventListener('pageshow',e=>e.persisted&&document.documentElement.removeAttribute('data-view-transition'))</script>";
 
-/// The kernel file the route entry imports `start` from.
 pub const KERNEL: &str = "page.js";
 
-/// Where a construct was written and how (`@click="toggle"`, `<for t in todos>`).
 #[derive(Debug, Clone)]
 pub struct Origin {
     pub pos: Pos,
     pub construct: String,
 }
 
-/// Constructs of a route's closure (body + hoisted bodies) that decide its modules.
 #[derive(Debug, Default, Clone)]
 pub struct Scan {
-    /// Any runtime directive or `#interp` (§3.3).
     pub directive: bool,
     pub branch: bool,
     pub list: bool,
     pub model: bool,
     pub selfs: bool,
     pub vars: bool,
-    /// `data-open` / `data-close`: the route loads `overlay.js` at start (`R.overlays`).
     pub opens: bool,
-    /// First construct that set each need: `kernel` or a runtime file (`list.js`, `overlay.js`).
     pub origins: BTreeMap<&'static str, Origin>,
 }
 
@@ -46,7 +37,6 @@ impl Scan {
     }
 }
 
-/// Per-use modules of a route, in the order of §1.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Uses {
     pub branch: bool,
@@ -60,7 +50,6 @@ pub struct Uses {
 }
 
 impl Uses {
-    /// (import name, file in the framework folder).
     pub fn modules(&self) -> Vec<(&'static str, &'static str)> {
         let all = [
             (self.branch, "branch", "branch.js"),
@@ -142,7 +131,6 @@ fn scan_nodes(nodes: &[Node], s: &mut Scan) {
     }
 }
 
-/// `state.x` / `props.x` back to the `$x` the author wrote.
 fn dollar(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut rest = v;
@@ -156,7 +144,6 @@ fn dollar(v: &str) -> String {
     out
 }
 
-/// A runtime directive as the author wrote it.
 fn written(d: Dir, v: &str) -> String {
     let v = &dollar(v);
     match d {
@@ -178,11 +165,8 @@ fn written(d: Dir, v: &str) -> String {
     }
 }
 
-/// Roots the server knows on every request without running a script.
 const SERVER_ROOTS: &[&str] = &["data", "params", "query", "layout", "page"];
 
-/// An `ssr` route whose closure (after `compile::hoist`) only reads server values: the server
-/// renders all of it, so the route ships no JS. Any construct it does not know keeps it reactive.
 pub fn server_only(body: &[Node], bodies: &[Element]) -> bool {
     let tpls: HashMap<&str, &Element> = bodies.iter().filter_map(|t| Some((t.value("data-tpl")?, t))).collect();
     tpls.len() == bodies.len() && nodes_server_only(body, &tpls, &mut Vec::new())
@@ -239,31 +223,23 @@ fn element_server_only(e: &Element, tpls: &HashMap<&str, &Element>, vars: &mut V
     ok
 }
 
-/// §6: a JS-only control gets `BUILD_DISABLED`. Runs on the whole tree before `compile::hoist`, so
-/// a control inside a block body still sees its `<form>`.
+// Runs before `compile::hoist`, so a control inside a block body still sees its `<form>`.
 pub fn mark_disabled(nodes: &mut [Node]) {
     let mut forms = HashMap::new();
-    collect_forms(nodes, &mut forms);
+    each_element(nodes, &mut |e| {
+        if e.is("form")
+            && let Some(id) = e.value("id")
+        {
+            forms.entry(id.to_string()).or_insert_with(|| form_of(e));
+        }
+    });
     mark(nodes, &forms, None);
 }
 
-/// (has `action`, has `data-on-submit`) of a form.
 type Form = (bool, bool);
 
 fn form_of(e: &Element) -> Form {
     (e.has("action"), e.has("data-on-submit"))
-}
-
-fn collect_forms(nodes: &[Node], out: &mut HashMap<String, Form>) {
-    for n in nodes {
-        let Node::Element(e) = n else { continue };
-        if e.is("form")
-            && let Some(id) = e.value("id")
-        {
-            out.entry(id.to_string()).or_insert_with(|| form_of(e));
-        }
-        collect_forms(&e.children, out);
-    }
 }
 
 fn mark(nodes: &mut [Node], forms: &HashMap<String, Form>, form: Option<Form>) {
@@ -310,7 +286,6 @@ fn js_only(e: &Element, owner: Option<Form>) -> bool {
     }
 }
 
-/// A static route: the build writes no `BUILD_DISABLED` and none of the attributes a descriptor takes.
 pub fn strip(body: &mut [Node], bodies: &mut [Element]) {
     fn walk(nodes: &mut [Node]) {
         for n in nodes {
@@ -348,15 +323,11 @@ impl Table {
     }
 }
 
-/// Descriptor tables of a reactive route: `b` (layout ids first) and, when the layout writes
-/// `{path}` beside elements at its top level, the id `<body>` carries.
 pub struct Described {
     pub b: Vec<(String, Value)>,
     pub body: Option<String>,
 }
 
-/// §5: gives every element and anchor with something for the runtime a `data-b` id, in the body
-/// and in the hoisted bodies (prefix of the region each came from).
 pub fn describe(body: &mut [Node], bodies: &mut [Element]) -> Described {
     let (mut l, mut p) = (Table::new('l'), Table::new('p'));
     walk(body, false, &mut l, &mut p);
@@ -397,7 +368,6 @@ fn path(v: &str) -> Value {
     Value::Array(v.split('.').map(|k| Value::String(k.to_string())).collect())
 }
 
-/// `"{t.text} left"` → `["", ["t","text"], " left"]`.
 fn tpl(v: &str) -> Value {
     let Ok(parts) = directive::template(v) else { return json!([v]) };
     let mut out = vec![Value::String(String::new())];
@@ -431,7 +401,6 @@ fn literal(s: &str) -> Value {
     s.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or(Value::Null, Value::Number)
 }
 
-/// `fn(args)` → `[fn path, args]`; arg: `0` event, `1` el, `{v}` literal, path.
 fn call(v: &str) -> Value {
     let Ok(c) = directive::parse_call(v) else { return json!([path(v.trim()), [0]]) };
     let args: Vec<Value> = match &c.args {
@@ -456,7 +425,6 @@ fn operand(v: &str) -> Value {
     }
 }
 
-/// MARK bindings of `{path}` markers among direct children.
 fn markers(children: &[Node]) -> Vec<Value> {
     let mut out = Vec::new();
     for n in children {
@@ -573,10 +541,7 @@ fn anchor(e: &Element) -> Value {
     Value::Object(d)
 }
 
-/// What the entry module of a reactive route holds (§3.1), independent of how imports are named
-/// (dev URL or bundler path).
 pub struct Entry {
-    /// (import clause, module), in the order of §3.1.
     pub imports: Vec<(String, PathBuf)>,
     pub body: String,
     pub paint_css: Option<PathBuf>,
@@ -589,22 +554,18 @@ pub struct EntryInput<'a> {
     pub ssr: bool,
     pub layout: bool,
     pub overlays: bool,
-    /// The route's `.server.js` exports actions: the kernel loads `action.js` in idle (`R.actions`),
-    /// so a call after a deploy never needs a chunk the new deploy removed.
     pub actions: bool,
     pub uses: Uses,
     pub page: Option<&'a PathBuf>,
     pub comps: Vec<(String, PathBuf)>,
-    /// (name, file, exports `persist`).
     pub stores: Vec<(String, PathBuf, bool)>,
-    pub t: Vec<(String, String)>,
-    pub d: Vec<(String, String)>,
+    pub t: BodyTable,
+    pub d: BodyTable,
     pub b: &'a [(String, Value)],
 }
 
 fn key(k: &str) -> String {
-    let bare = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
-    if bare { k.to_string() } else { Value::String(k.to_string()).to_string() }
+    if directive::is_ident(k) { k.to_string() } else { Value::String(k.to_string()).to_string() }
 }
 
 fn object(entries: impl IntoIterator<Item = (String, String)>) -> String {

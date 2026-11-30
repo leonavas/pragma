@@ -1,4 +1,3 @@
-//! Build, analysis and directives. Contract: core/SPEC.md §2, §3, §5, §9, §10.
 mod a11y;
 mod actions;
 mod bundle;
@@ -27,7 +26,8 @@ pub use explain::{ChunkReport, Pull};
 use pragma_diag::{Diagnostic, Severity};
 use pragma_jslint::script::{self, ScriptInfo, ScriptKind};
 use pragma_css::scope::owner_selector;
-use hash::{Fnv, css_owner, hash8, short_hash};
+use directive::is_ident_char;
+use hash::{Fnv, css_owner, fnv, hash8, short_hash};
 use project::{Page, Project, rel_str};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -50,17 +50,12 @@ pub struct BuildOptions {
 #[derive(Debug, Clone, Default)]
 pub struct PageReport {
     pub pattern: String,
-    /// First-load JS (route entry + its modulepreload list); 0 for a static route.
     pub js_raw_bytes: u64,
     pub js_gzip_bytes: u64,
     pub js_brotli_bytes: u64,
-    /// The canonical shared and route stylesheets, gzip.
     pub css_gzip_bytes: u64,
-    /// Styles needed for first paint, gzip.
     pub critical_css_gzip_bytes: u64,
-    /// The construct that pulled each runtime module in; empty for a static route.
     pub pulls: Vec<Pull>,
-    /// First-load JS files (entry first), with what each bundles.
     pub chunks: Vec<ChunkReport>,
 }
 
@@ -125,10 +120,6 @@ fn spellings(attr: &str, value: &str) -> Vec<String> {
     vec![format!("[{attr}=\"{value}\"]"), format!("[{attr}='{value}']"), format!("[{attr}={value}]")]
 }
 
-/// A component's CSS applies only to the markup it wrote: every selector that does not already name
-/// `[data-c="<name>"]` is scoped to its `data-s` token (`:global(…)` opts out). A
-/// `routes/**/_components` one gets a per-folder id (`Component::id`), so its own selector is
-/// rewritten to that id (BUG-S-11).
 fn scope_component_css(css: &str, name: &str, id: &str) -> String {
     let to = format!("[data-c=\"{id}\"]");
     let css = if name == id { css.to_string() } else { spellings("data-c", name).iter().fold(css.to_string(), |out, from| out.replace(from.as_str(), &to)) };
@@ -178,6 +169,10 @@ impl Writer {
         }
     }
 
+    fn write_url(&mut self, url: &str, bytes: &[u8], prod: bool) {
+        self.write_client(&format!("{}{url}", layout::CLIENT), bytes, prod);
+    }
+
     fn has(&self, rel: &str) -> bool {
         self.written.contains(&self.root.join(rel.trim_start_matches('/')))
     }
@@ -196,10 +191,6 @@ impl Writer {
     }
 }
 
-/// Files in `public/` that production CSS names with `url(/path)` or a static `<img>`/`<source>`/`<video>`
-/// names in `src`/`srcset`/`poster`: each one gets a hashed copy under `/assets/` (immutable cache) and
-/// the reference points to it. `data:`, external, relative and unknown
-/// URLs stay as written; the file stays in `public/` too.
 struct PublicAssets {
     dir: PathBuf,
     files: HashSet<String>,
@@ -229,7 +220,7 @@ impl PublicAssets {
                 let stem = file.with_extension("");
                 let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
                 let url = format!("/assets/{}-{}{ext}", url_safe(&rel_str(&stem)), hash8(&bytes));
-                w.write_client(&format!("client{url}"), &bytes, true);
+                w.write_url(&url, &bytes, true);
                 url
             });
             self.hashed.insert(rel.clone(), copy);
@@ -239,9 +230,12 @@ impl PublicAssets {
 }
 
 fn split_public_url(url: &str) -> Option<(String, &str)> {
-    let path = url.strip_prefix('/').filter(|p| !p.starts_with('/'))?;
-    let (path, suffix) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let (path, suffix) = split_query(url.strip_prefix('/').filter(|p| !p.starts_with('/'))?);
     Some((percent_decode(path), suffix))
+}
+
+pub(crate) fn split_query(url: &str) -> (&str, &str) {
+    url.split_at(url.find(['?', '#']).unwrap_or(url.len()))
 }
 
 pub(crate) fn percent_decode(path: &str) -> String {
@@ -321,7 +315,7 @@ fn module_graph(
                 }
             },
         };
-        let src = if client && !path.starts_with("node_modules") && !path.starts_with(&p.framework) { js::wrap_dynamic_imports(&src) } else { src };
+        let src = if client && !is_npm(&path) && !path.starts_with(&p.framework) { js::wrap_dynamic_imports(&src) } else { src };
         let lines = html::LineIndex::new(&src);
         let mut bindings: Option<Vec<(String, pragma_jslint::Imported)>> = None;
         let mut imports = Vec::new();
@@ -345,7 +339,6 @@ fn module_graph(
                 continue;
             }
             if imp.spec == "pragma" {
-                // page, component and store scripts lose this import when they become factories
                 diags.push(Diagnostic::error(&path, pos.line, pos.col, deps::RULE_IMPORT, "'pragma' is only for page, component and store scripts; pass what a helper needs as arguments"));
                 imports.push((imp, None));
                 continue;
@@ -459,12 +452,10 @@ fn is_app_code(path: &Path) -> bool {
     ["routes/", "lib/", "utils/"].iter().any(|d| rel_str(path).starts_with(d))
 }
 
-fn is_npm(path: &Path) -> bool {
+pub(crate) fn is_npm(path: &Path) -> bool {
     path.starts_with("node_modules")
 }
 
-/// The server and the build run a script when everything it imports is app code or an npm
-/// package; a package that throws (DOM, `window`) leaves the script to the browser at run time.
 fn server_runnable(mods: &BTreeMap<PathBuf, Module>, m: &Path) -> bool {
     closure(mods, &[m.to_path_buf()], true).iter().all(|f| is_app_code(f) || is_npm(f))
 }
@@ -473,13 +464,17 @@ fn reaches_npm(mods: &BTreeMap<PathBuf, Module>, m: &Path) -> bool {
     closure(mods, &[m.to_path_buf()], true).iter().any(|f| is_npm(f))
 }
 
-fn is_wasm(path: &Path) -> bool {
+pub(crate) fn is_wasm(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "wasm")
 }
 
 fn relative_spec(from: &str, to: &str) -> String {
     let depth = from.matches('/').count();
     if depth == 0 { format!("./{to}") } else { format!("{}{to}", "../".repeat(depth)) }
+}
+
+fn asset_rel(path: &Path) -> String {
+    url_safe(&deps::asset_path(&rel_str(path)))
 }
 
 fn npm_path(file: &str) -> PathBuf {
@@ -540,8 +535,7 @@ fn closure(mods: &BTreeMap<PathBuf, Module>, entries: &[PathBuf], dynamic: bool)
 struct SsrScripts {
     page: Option<PathBuf>,
     components: Vec<(String, PathBuf)>,
-    /// scripts that reach an npm package: imported on first use, so a package that throws on
-    /// import leaves the script to the browser instead of breaking the whole server
+    // Imported on first use: a package that throws on import must not break the whole server.
     lazy: BTreeSet<PathBuf>,
 }
 
@@ -550,34 +544,40 @@ struct PageOut<'a> {
     exp: expand::Expanded,
     loader: bool,
     ssr: bool,
-    /// An `ssr` route the server renders whole (`kernel::server_only`): no JS, no `#pragma-data`.
     server_only: bool,
     stores: BTreeSet<String>,
     page_classes: BTreeSet<String>,
     is_404: bool,
     overlays: bool,
-    /// Block and self-call bodies `compile::hoist` moved out of the page (`R.t`, `R.d`).
     bodies: Vec<html::Element>,
-    /// What the closure of the route uses (kernel-per-route §4).
     scan: kernel::Scan,
-    /// Descriptors of a reactive route; `None`: a static route (no JS).
     described: Option<kernel::Described>,
+}
+
+impl PageOut<'_> {
+    fn scripted(&self) -> BTreeSet<String> {
+        self.exp.components.values().filter(|c| c.module.is_some()).map(|c| c.id.clone()).collect()
+    }
+
+    fn server_scripts(&self, mods: &BTreeMap<PathBuf, Module>) -> (Option<PathBuf>, Vec<(String, PathBuf)>) {
+        let runs = |m: &PathBuf| server_runnable(mods, m);
+        let page = self.page.module.clone().filter(runs);
+        let comps = self.exp.components.values().filter_map(|c| c.module.clone().filter(runs).map(|m| (c.id.clone(), m))).collect();
+        (page, comps)
+    }
+}
+
+fn page_actions(page: &Page, sources: &HashMap<PathBuf, String>) -> Vec<String> {
+    page.server.as_ref().and_then(|f| sources.get(f)).and_then(|src| pragma_jslint::action_names(src)).unwrap_or_default()
 }
 
 const PD: &str = "<script>self.__pd=fetch('/_data'+location.pathname+location.search,{headers:{accept:'application/json'}});self.__pd.catch(()=>{})</script>";
 const PL: &str = "<script>self.__pl=fetch('/_layout'+location.pathname+location.search,{headers:{accept:'application/json'}});self.__pl.catch(()=>{})</script>";
 const THEME: &str = "<script>try{document.documentElement.dataset.theme=localStorage.getItem('pragma:theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch{}</script>";
-/// Boot recovery (deploys.md): right after a deploy the edge can serve this HTML while its chunks
-/// still 404 (or the reverse), and the entry module fails before the kernel runs. This classic
-/// script catches that failure, probes the entry, its preloads and the page's HTML with backoff, and
-/// reloads once they are ready (at most 3 times in 90 s per build); offline, it waits for `online`.
 const BOOT: &str = r#"<script>(()=>{const b=document.documentElement.dataset.build;let on;addEventListener('error',e=>{const s=e.target;if(on||self.__pragmaBooted||s.localName!=='script'||s.type!=='module')return;on=1;const k='pragma:boot',t=Date.now();let g;try{g=JSON.parse(sessionStorage.getItem(k))}catch{}if(!g||g.b!==b||t-g.t>9e4)g={b,t,n:0};if(g.n>2)return;const us=[s.src,...[...document.querySelectorAll('link[rel=modulepreload]')].map(l=>l.href)],ds=[1e3,2e3,4e3,8e3,15e3,15e3],h=u=>fetch(u,{method:'HEAD',cache:'no-store'}).then(r=>r.ok,()=>!1),go=()=>{g.n++;try{sessionStorage.setItem(k,JSON.stringify(g))}catch{return}location.reload()},p=i=>i<ds.length&&setTimeout(()=>Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()).then(x=>!x.includes('data-build="'+b+'"'),()=>!1),...us.map(h)]).then(([moved,...ok])=>moved||ok.every(Boolean)?go():p(i+1)),ds[i]);navigator.onLine?p(0):addEventListener('online',()=>p(0),{once:!0})},!0)})()</script>"#;
 
 const SPECULATION_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/_*"}},{"not":{"selector_matches":"[data-reload]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-/// `aria-current="page"` on links `href="/path"` to the page itself (the router keeps it updated).
-/// Layout block and self-call bodies are left alone: the runtime renders them from the module of
-/// the page the app booted on, on every later page too.
 fn mark_current(nodes: &mut [html::Node], path: &str, in_page: bool) {
     for n in nodes {
         let html::Node::Element(e) = n else { continue };
@@ -613,9 +613,8 @@ fn run(opts: &BuildOptions) -> (Vec<Diagnostic>, BuildReport) {
 }
 
 fn mentions(code: &str, name: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
     code.match_indices(name).any(|(at, _)| {
-        !code[..at].chars().next_back().is_some_and(word) && !code[at + name.len()..].chars().next().is_some_and(word)
+        !code[..at].chars().next_back().is_some_and(is_ident_char) && !code[at + name.len()..].chars().next().is_some_and(is_ident_char)
     })
 }
 
@@ -658,7 +657,6 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             sources.insert(f.clone(), s);
         }
     }
-    // a <script> in an .html is linted like a file (diagnostics move to the .html at the end)
     for (path, (code, _)) in &p.embedded {
         if rel_str(path).ends_with(".js") {
             diags.extend(pragma_jslint::lint(path, code));
@@ -667,9 +665,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     }
     let mut scripts: HashMap<PathBuf, ScriptInfo> = HashMap::new();
     let script_kinds: Vec<(PathBuf, ScriptKind)> = p
-        .pages
-        .iter()
-        .chain(p.not_found.iter())
+        .all_pages()
         .filter_map(|pg| pg.module.clone().map(|m| (m, ScriptKind::Page)))
         .chain(p.all_components().filter_map(|c| c.module.clone().map(|m| (m, ScriptKind::Component))))
         .chain(p.stores.values().map(|f| (f.clone(), ScriptKind::Store)))
@@ -720,15 +716,16 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     validate::css_classes(&theme_src, &mut project_classes);
     let mut comp_css: HashMap<PathBuf, String> = HashMap::new();
     for c in p.all_components() {
-        if let Some(css) = c.css.as_ref().and_then(|f| p.read(f)) {
-            css_comment(c.css.as_ref().unwrap(), &css, diags);
+        if let Some(f) = &c.css
+            && let Some(css) = p.read(f)
+        {
+            css_comment(f, &css, diags);
             validate::css_classes(&css, &mut project_classes);
             comp_css.insert(c.dir.clone(), scope_component_css(&css, &c.name, &c.id));
         }
     }
-    // a page <style> goes into its per-route CSS, after the layers (beats utilities), scoped to its own markup
     let mut page_css: HashMap<PathBuf, String> = HashMap::new();
-    for (f, page) in p.pages.iter().chain(p.not_found.iter()).filter_map(|pg| pg.css.as_ref().map(|f| (f, &pg.out_name))) {
+    for (f, page) in p.all_pages().filter_map(|pg| pg.css.as_ref().map(|f| (f, &pg.out_name))) {
         if let Some(css) = p.read(f) {
             css_comment(f, &css, diags);
             validate::css_classes(&css, &mut project_classes);
@@ -738,12 +735,12 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     let owned: owners::Owned = p
         .all_components()
         .filter_map(|c| comp_css.get(&c.dir).map(|css| (css_owner("component", &c.id), pragma_css::prune::own_selectors(css))))
-        .chain(p.pages.iter().chain(p.not_found.iter()).filter_map(|pg| pg.css.as_ref().and_then(|f| page_css.get(f)).map(|css| (css_owner("page", &pg.out_name), pragma_css::prune::own_selectors(css)))))
+        .chain(p.all_pages().filter_map(|pg| pg.css.as_ref().and_then(|f| page_css.get(f)).map(|css| (css_owner("page", &pg.out_name), pragma_css::prune::own_selectors(css)))))
         .collect();
     let scoped_owners = p
         .all_components()
         .filter_map(|c| Some(("component", c.css.as_ref()?, comp_css.get(&c.dir)?, c.html)))
-        .chain(p.pages.iter().chain(p.not_found.iter()).filter_map(|pg| Some(("page", pg.css.as_ref()?, page_css.get(pg.css.as_ref()?)?, pg.html))));
+        .chain(p.all_pages().filter_map(|pg| Some(("page", pg.css.as_ref()?, page_css.get(pg.css.as_ref()?)?, pg.html))));
     for (kind, file, css, html) in scoped_owners {
         let from = &p.files[html as usize];
         let root = |tag: &str| {
@@ -883,7 +880,6 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
         let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
         let reactive = !server_only && (scan.directive || scripts || loader);
-        // a control with @open/@close is enabled once overlay.js is in: the route loads it at start
         let overlays = overlays || scan.opens;
         let described = if reactive {
             Some(kernel::describe(&mut exp.body, &mut bodies))
@@ -903,11 +899,9 @@ struct Client {
     mods: BTreeMap<PathBuf, Module>,
     deps: deps::Deps,
     docs: Vec<String>,
-    /// Build id (prod only): hash of every client JS file and stylesheet. Empty in dev.
     build: String,
 }
 
-/// Route CSS of one page: the per-route stylesheet (its URL and text) and the CSS its fonts come from.
 struct RouteCss {
     url: Option<String>,
     src: Option<String>,
@@ -926,9 +920,7 @@ struct PaintCss<'a> {
     gzip: u64,
 }
 
-/// Preload one range, from the first delayed rule through the last. Rules between them that
-/// are needed at paint get a temporary copy in the critical CSS. Replacing that copy with the
-/// original range preserves the cascade without one network request per alternating owner.
+// One range keeps the cascade: in-between paint rules get a temporary copy in the critical CSS.
 fn split_paint_css<'a>(rc: &'a RouteCss, o: &PageOut<'_>, nodes: &[html::Node]) -> Option<PaintCss<'a>> {
     let src = rc.src.as_deref()?;
     if src.contains("@namespace") || !can_inline_sheet(src) {
@@ -953,7 +945,7 @@ fn split_paint_css<'a>(rc: &'a RouteCss, o: &PageOut<'_>, nodes: &[html::Node]) 
     (gzip < rc.gz).then_some(PaintCss { before, during, after, late: &src[from..end], blocks, gzip })
 }
 
-// Keep relative asset and import URLs relative to the original external stylesheet.
+// Relative URLs must stay relative to the original external stylesheet.
 fn can_inline_sheet(css: &str) -> bool {
     if css.contains("@import") {
         return false;
@@ -972,7 +964,6 @@ fn route_style(doc: &mut String, css: &str, extra: &str) {
     }
 }
 
-/// First-load JS of a page: raw, gzip and brotli bytes.
 #[derive(Default, Clone, Copy)]
 struct Size {
     raw: u64,
@@ -1018,7 +1009,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         css = public_assets.rewrite(&css, w);
     }
     let css_url = if prod { format!("/assets/app-{}.css", hash8(css.as_bytes())) } else { "/assets/app.css".to_string() };
-    w.write_client(&format!("client{css_url}"), css.as_bytes(), prod);
+    w.write_url(&css_url, css.as_bytes(), prod);
     let shared_css_gz = gzip_len(css.as_bytes());
     let split_shared = prod && can_inline_sheet(&css);
     report.css_gzip_bytes = shared_css_gz;
@@ -1031,18 +1022,19 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             owners::markup_of(&b.children, &mut markup);
         }
         let mut scoped = String::new();
+        let mut section = |file: &Path, css: &str| scoped.push_str(&format!("/* {} */\n{}\n", rel_str(p.origin(file)), pragma_css::prune::prune_scoped(css, &markup).trim()));
         let mut seen_dirs = HashSet::new();
         for c in o.exp.components.values() {
             if seen_dirs.insert(&c.dir)
                 && let Some(s) = comp_css.get(&c.dir)
             {
-                scoped.push_str(&format!("/* {} */\n{}\n", rel_str(p.origin(c.css.as_ref().unwrap())), pragma_css::prune::prune_scoped(s, &markup).trim()));
+                section(c.css.as_ref().unwrap(), s);
             }
         }
         if let Some(f) = &o.page.css
             && let Some(s) = page_css.get(f)
         {
-            scoped.push_str(&format!("/* {} */\n{}\n", rel_str(p.origin(f)), pragma_css::prune::prune_scoped(s, &markup).trim()));
+            section(f, s);
         }
         let route_names: Vec<String> = o.page_classes.iter().filter(|c| !shared_classes.contains(*c)).cloned().collect();
         scoped.push_str(&pragma_css::generate(&route_names, &classes.theme).css);
@@ -1065,7 +1057,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             }
             let css_name = url_safe(&o.page.out_name);
             let url = if prod { format!("/assets/css/{css_name}-{}.css", hash8(rcss.as_bytes())) } else { format!("/assets/css/{css_name}.css") };
-            w.write_client(&format!("client{url}"), rcss.as_bytes(), prod);
+            w.write_url(&url, rcss.as_bytes(), prod);
             out.gz = gzip_len(rcss.as_bytes());
             out.url = Some(url);
             out.src = Some(rcss);
@@ -1073,7 +1065,6 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         route_css.push(out);
     }
 
-    // the entry of each reactive route (kernel-per-route §3.1, §4)
     let mut missing: BTreeSet<&str> = BTreeSet::new();
     let mut entries: Vec<Option<kernel::Entry>> = Vec::with_capacity(outs.len());
     let mut pulls: Vec<Vec<Pull>> = Vec::with_capacity(outs.len());
@@ -1110,7 +1101,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             ssr: o.ssr,
             layout: p.layout_server.is_some(),
             overlays: o.overlays,
-            actions: o.page.server.as_ref().and_then(|f| sources.get(f)).and_then(|src| pragma_jslint::action_names(src)).is_some_and(|n| !n.is_empty()),
+            actions: !page_actions(o.page, sources).is_empty(),
             uses,
             page: o.page.module.as_ref(),
             comps: o.exp.components.values().filter_map(|c| c.module.clone().map(|m| (c.id.clone(), m))).collect(),
@@ -1138,16 +1129,13 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         m.imports.iter().filter(|(imp, _)| pragma_jslint::is_package(&imp.spec)).filter_map(move |(imp, t)| t.clone().map(|t| ((path.clone(), imp.spec.clone()), t)))
     });
     let prerender = prerender::Prerender::new(&opts.root, &p.framework, mods.iter().map(|(path, m)| (path.clone(), m.src.clone())), packages);
-    let on_server = |m: &PathBuf| server_runnable(&mods, m);
     let mut documents = Vec::with_capacity(outs.len());
     let paint_module = p.framework.join("block-css.js");
     for ((o, rc), entry) in outs.iter().zip(&route_css).zip(&mut entries) {
         let rendered = prerender.as_ref().and_then(|r| {
-            let scripted: BTreeSet<String> = o.exp.components.values().filter(|c| c.module.is_some()).map(|c| c.id.clone()).collect();
-            let ops = if o.server_only { compile::bare_ops(&o.exp.body, &o.bodies) } else { compile::ops(&o.exp.body, &scripted, &o.bodies) };
-            let page = o.page.module.as_deref().filter(|m| on_server(&m.to_path_buf()));
-            let comps: Vec<(String, PathBuf)> = o.exp.components.values().filter_map(|c| c.module.clone().filter(|m| on_server(m)).map(|m| (c.id.clone(), m))).collect();
-            r.body(&ops, page, &comps)
+            let ops = if o.server_only { compile::bare_ops(&o.exp.body, &o.bodies) } else { compile::ops(&o.exp.body, &o.scripted(), &o.bodies) };
+            let (page, comps) = o.server_scripts(&mods);
+            r.body(&ops, page.as_deref(), &comps)
         });
         let body = rendered.unwrap_or_else(|| {
             let mut nodes = o.exp.body.clone();
@@ -1161,8 +1149,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         let mut painted = pragma_css::prune::Markup::default();
         let (body_nodes, parse_errors) = html::parse(&body, 0);
         owners::painted_markup(&body_nodes, &mut painted);
-        // SSR may replace these block bodies with request-specific markup. Only split a known
-        // production document when the existing inline budget would otherwise be exceeded.
+        // SSR may replace block bodies per request: split only prebuilt documents.
         let split = if split_shared && entry.is_some() && !o.ssr && parse_errors.is_empty() && shared_css_gz + rc.gz > INLINE_CSS_BUDGET {
             split_paint_css(rc, o, &body_nodes)
         } else {
@@ -1180,17 +1167,10 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             mods.extend(module_graph(p, &[paint_module], true, sources, &deps, &mut requests, diags));
         }
     }
-    let content_hash: HashMap<&PathBuf, u64> = mods
-        .iter()
-        .map(|(k, m)| {
-            let mut h = Fnv::new();
-            h.write(m.src.as_bytes());
-            (k, h.finish())
-        })
-        .collect();
+    let content_hash: HashMap<&PathBuf, u64> = mods.iter().map(|(k, m)| (k, fnv(m.src.as_bytes()))).collect();
     let mut urls: HashMap<PathBuf, String> = HashMap::new();
     for path in mods.keys() {
-        let rel = url_safe(&deps::asset_path(&rel_str(path)));
+        let rel = asset_rel(path);
         let url = if prod {
             let mut deps = closure(&mods, std::slice::from_ref(path), true);
             deps.sort();
@@ -1216,14 +1196,13 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         None
     };
 
-    // every JS file a page can load, by URL: the first-load report reads its sizes
     let mut js: HashMap<String, String> = HashMap::new();
     for (path, m) in &mods {
-        if chunked.is_some() && !path.starts_with("node_modules") {
+        if chunked.is_some() && !is_npm(path) {
             continue;
         }
         let map: HashMap<&str, &str> = m.imports.iter().filter_map(|(imp, t)| t.as_ref().map(|t| (imp.spec.as_str(), urls[t].as_str()))).collect();
-        let code = if prod && !path.starts_with("node_modules") {
+        let code = if prod && !is_npm(path) {
             match pragma_jslint::minify_with_imports(&m.src, |s| map.get(s).map(|u| u.to_string())) {
                 Ok(c) => c,
                 Err(e) => {
@@ -1235,26 +1214,25 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             js::rewrite(&m.src, &m.imports.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), |i| map.get(i.spec.as_str()).map(|u| u.to_string()))
         };
         let code = if !prod && *path == p.framework.join("log.js") { with_ignore_map(code) } else { code };
-        w.write_client(&format!("client{}", urls[path]), code.as_bytes(), prod);
+        w.write_url(&urls[path], code.as_bytes(), prod);
         js.insert(urls[path].clone(), code);
     }
     for (file, code) in chunked.iter().flat_map(|c| &c.files) {
-        w.write_client(&format!("client/assets/{file}"), code.as_bytes(), prod);
-        js.insert(format!("/assets/{file}"), code.clone());
+        let url = format!("/assets/{file}");
+        w.write_url(&url, code.as_bytes(), prod);
+        js.insert(url, code.clone());
     }
-    // dev (or a prod build with errors): the entry imports each module by the URL it is served at,
-    // so the kernel the entry imports is the one `page.js` imports its lazy modules next to
     let dev_entry = |o: &PageOut| format!("/assets/entry/{}.js", url_safe(&o.page.out_name));
     if chunked.is_none() {
         for (o, r) in outs.iter().zip(&routes) {
             let Some(entry) = &r.entry else { continue };
-            let code = entry.source(|m| urls.get(m).cloned().unwrap_or_else(|| format!("/assets/{}", url_safe(&deps::asset_path(&rel_str(m))))));
+            let code = entry.source(|m| urls.get(m).cloned().unwrap_or_else(|| format!("/assets/{}", asset_rel(m))));
             let url = dev_entry(o);
-            w.write_client(&format!("client{url}"), code.as_bytes(), prod);
+            w.write_url(&url, code.as_bytes(), prod);
             js.insert(url, code);
         }
     }
-    let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| k.starts_with("node_modules")).map(|(k, u)| (u.as_str(), k)).collect();
+    let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| is_npm(k)).map(|(k, u)| (u.as_str(), k)).collect();
     let url_paths: HashMap<&str, &PathBuf> = urls.iter().map(|(k, u)| (u.as_str(), k)).collect();
     let mut sizes: HashMap<String, Size> = HashMap::new();
     let mut size_of = |u: &str| -> Size {
@@ -1265,40 +1243,10 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         })
     };
 
-    // Version skew (.pragma/docs/deploys.md): a tab compares its build with the one the server
-    // answers with. The client graph and the contract (loaders and action names per route) count:
-    // a deploy that changes only server internals keeps the id.
-    let build = if prod {
-        let mut parts: Vec<(&String, &String)> = js.iter().collect();
-        parts.sort();
-        let mut all = String::new();
-        for (u, code) in parts {
-            all.push_str(u);
-            all.push('\n');
-            all.push_str(code);
-            all.push('\n');
-        }
-        all.push_str(&css);
-        for rc in &route_css {
-            all.push_str(rc.src.as_deref().unwrap_or(""));
-        }
-        for o in outs {
-            all.push_str(&o.page.pattern);
-            if o.loader {
-                all.push_str(" load");
-            }
-            for name in o.page.server.as_ref().and_then(|f| sources.get(f)).and_then(|src| pragma_jslint::action_names(src)).unwrap_or_default() {
-                all.push(' ');
-                all.push_str(&name);
-            }
-            all.push('\n');
-        }
-        hash8(all.as_bytes())
-    } else {
-        String::new()
-    };
+    // Server internals stay out of the build id: a deploy that changes only them keeps it.
+    let build = if prod { build_id(&js, &css, &route_css, outs, sources) } else { String::new() };
     if !build.is_empty() {
-        w.write_client(&format!("{}/_pragma/build.json", layout::CLIENT), format!("{{\"build\":\"{build}\"}}\n").as_bytes(), prod);
+        w.write_url("/_pragma/build.json", format!("{{\"build\":\"{build}\"}}\n").as_bytes(), prod);
     }
     let html_attrs = if build.is_empty() {
         String::new()
@@ -1311,7 +1259,6 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     let mut manifest = Vec::new();
     for (i, (o, (body, painted, split))) in outs.iter().zip(documents).enumerate() {
         let rc = &route_css[i];
-        // the entry and its static-import closure, in load order (lazy chunks are never preloaded)
         let (entry_url, module_urls): (Option<String>, Vec<String>) = match (&routes[i].entry, &chunked) {
             (None, _) => (None, Vec::new()),
             (Some(_), Some(ch)) => match ch.routes[i].clone() {
@@ -1383,13 +1330,13 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             let full = rc.url.as_deref().unwrap();
             let dir = full.rsplit_once('/').unwrap().0;
             let url = format!("{dir}/blocks-{}.css", hash8(split.late.as_bytes()));
-            w.write_client(&format!("client{url}"), split.late.as_bytes(), true);
+            w.write_url(&url, split.late.as_bytes(), true);
             let mut paint_style = |doc: &mut String, part: &str, extra: &str| {
                 if inline {
                     route_style(doc, part, extra);
                 } else if !part.is_empty() {
                     let url = format!("{dir}/paint-{}.css", hash8(part.as_bytes()));
-                    w.write_client(&format!("client{url}"), part.as_bytes(), true);
+                    w.write_url(&url, part.as_bytes(), true);
                     doc.push_str(&format!("<link rel=\"stylesheet\" href=\"{url}\" data-pragma-route-css{extra}>\n"));
                 }
             };
@@ -1433,7 +1380,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         doc.push_str(body.trim());
         doc.push_str("\n</body>\n</html>\n");
         let html_url = format!("/{}.html", o.page.out_name);
-        w.write_client(&format!("client{html_url}"), doc.as_bytes(), prod);
+        w.write_url(&html_url, doc.as_bytes(), prod);
 
         let first = module_urls.iter().chain(entry_url.iter()).fold(Size::default(), |t, u| {
             let s = size_of(u);
@@ -1468,7 +1415,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         }
         docs.push(doc);
     }
-    w.write_client(&format!("{}/{}", layout::CLIENT, layout::MANIFEST), serde_json::to_string_pretty(&Value::Array(manifest)).unwrap().as_bytes(), prod);
+    w.write_url(&format!("/{}", layout::MANIFEST), serde_json::to_string_pretty(&Value::Array(manifest)).unwrap().as_bytes(), prod);
 
     for f in &p.public_files {
         let rel = rel_str(f.strip_prefix("public").unwrap());
@@ -1485,11 +1432,38 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     Client { mods, deps, docs, build }
 }
 
+fn build_id(js: &HashMap<String, String>, css: &str, route_css: &[RouteCss], outs: &[PageOut], sources: &HashMap<PathBuf, String>) -> String {
+    let mut parts: Vec<(&String, &String)> = js.iter().collect();
+    parts.sort();
+    let mut all = String::new();
+    for (u, code) in parts {
+        all.push_str(u);
+        all.push('\n');
+        all.push_str(code);
+        all.push('\n');
+    }
+    all.push_str(css);
+    for rc in route_css {
+        all.push_str(rc.src.as_deref().unwrap_or(""));
+    }
+    for o in outs {
+        all.push_str(&o.page.pattern);
+        if o.loader {
+            all.push_str(" load");
+        }
+        for name in page_actions(o.page, sources) {
+            all.push(' ');
+            all.push_str(&name);
+        }
+        all.push('\n');
+    }
+    hash8(all.as_bytes())
+}
+
 struct ServerRoute {
     pattern: String,
     server: PathBuf,
     ssr: bool,
-    /// The template renders the whole `<body>` and the page carries no `#pragma-data`.
     whole: bool,
     template: Value,
     shell: Value,
@@ -1505,13 +1479,8 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             let (template, shell) = if o.server_only {
                 (compile::bare_ops(&o.exp.body, &o.bodies), Value::String(doc.clone()))
             } else if o.ssr {
-                let scripted: BTreeSet<String> = o.exp.components.values().filter(|c| c.module.is_some()).map(|c| c.id.clone()).collect();
-                let ops = compile::ops(compile::page_content(&o.exp.body), &scripted, &o.bodies);
-                // the server runs a script when everything it imports is app code or an npm package
-                // (no browser runtime of the framework); the others stay client-rendered
-                let runs_on_server = |m: &PathBuf| server_runnable(mods, m);
-                ssr_scripts.page = o.page.module.clone().filter(|m| runs_on_server(m));
-                ssr_scripts.components = o.exp.components.values().filter_map(|c| c.module.clone().filter(|m| runs_on_server(m)).map(|m| (c.id.clone(), m))).collect();
+                let ops = compile::ops(compile::page_content(&o.exp.body), &o.scripted(), &o.bodies);
+                (ssr_scripts.page, ssr_scripts.components) = o.server_scripts(mods);
                 ssr_scripts.lazy.extend(ssr_scripts.page.iter().chain(ssr_scripts.components.iter().map(|(_, m)| m)).filter(|m| reaches_npm(mods, m)).cloned());
                 (ops, Value::String(doc.clone()))
             } else {
@@ -1526,8 +1495,6 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
     let emit_worker = report.has_server || has_public_md;
     let handler = p.framework.join("server/handler.js");
     let node_adapter = p.framework.join("server/node.mjs");
-    // no *.server.js: static-only app, no node in dev/serve (BUG-S-1); still emit Cloudflare worker
-    // when public/**/*.md exists so Accept: text/markdown negotiation works on Cloudflare Workers.
     if emit_worker && opts.root.join(&handler).is_file() {
         let mut script_ids: BTreeMap<PathBuf, usize> = BTreeMap::new();
         for r in &server_routes {
@@ -1580,11 +1547,11 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         let mut worker = format!("import {{ createHandler }} from './{}'\n", deps::asset_path(&rel_str(&handler)));
         let node_adapter = deps::asset_path(&rel_str(&node_adapter));
         for (i, r) in server_routes.iter().enumerate() {
-            worker.push_str(&format!("import * as s{i} from {}\n", json!(format!("./{}", rel_str(&r.server)))));
+            worker.push_str(&format!("import * as s{i} from {}\n", import_spec(&r.server)));
         }
         let lazy: BTreeSet<&PathBuf> = server_routes.iter().flat_map(|r| &r.scripts.lazy).collect();
         for (m, i) in &script_ids {
-            let spec = json!(format!("./{}", rel_str(m)));
+            let spec = import_spec(m);
             if lazy.contains(m) {
                 worker.push_str(&format!("const m{i} = () => import({spec})\n"));
             } else {
@@ -1592,13 +1559,13 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             }
         }
         for (i, e) in p.endpoints.iter().enumerate() {
-            worker.push_str(&format!("import * as e{i} from {}\n", json!(format!("./{}", rel_str(&e.file)))));
+            worker.push_str(&format!("import * as e{i} from {}\n", import_spec(&e.file)));
         }
         if let Some(m) = &p.middleware {
-            worker.push_str(&format!("import {{ handle as middleware }} from {}\n", json!(format!("./{}", rel_str(m)))));
+            worker.push_str(&format!("import {{ handle as middleware }} from {}\n", import_spec(m)));
         }
         if let Some(l) = &p.layout_server {
-            worker.push_str(&format!("import * as layout from {}\n", json!(format!("./{}", rel_str(l)))));
+            worker.push_str(&format!("import * as layout from {}\n", import_spec(l)));
         }
         worker.push_str("\nexport default createHandler({\n");
         worker.push_str(&format!("  service: {},\n", json!(p.config.name)));
@@ -1631,15 +1598,12 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         }
         worker.push_str("  ],\n})\n");
         w.write("server/worker.js", worker.as_bytes());
+        w.write("server/package.json", b"{ \"type\": \"module\" }\n");
         if report.has_server {
             let routing = json!({ "middleware": p.middleware.is_some(), "layout": p.layout_server.is_some(), "endpoints": p.endpoints.iter().map(|e| e.pattern.clone()).collect::<Vec<_>>() });
             w.write(layout::SERVER_ROUTES, serde_json::to_string_pretty(&routing).unwrap().as_bytes());
-        }
-        w.write("server/package.json", b"{ \"type\": \"module\" }\n");
-        if report.has_server {
             let options = format!("{{ root: new URL('../client/', import.meta.url), port: process.env.PORT ?? 3000, service: {} }}", json!(p.config.name));
-            // a static import graph is loaded before any code runs: the .wasm and cloudflare:*
-            // hooks must be registered before worker.js is imported
+            // Hooks must be registered before worker.js loads: a static import would load it first.
             let node = format!("import {{ serve, registerNodeHooks }} from './{node_adapter}'\n\nregisterNodeHooks()\nconst {{ default: h }} = await import('./worker.js')\nserve(h, {options})\n");
             w.write(layout::NODE_ENTRY, node.as_bytes());
         }
@@ -1656,22 +1620,24 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
     } else if report.has_server {
         diags.push(Diagnostic::error(".pragma/server/handler.js", 1, 1, "app/structure", ".pragma/server/handler.js not found; required by *.server.js"));
     }
-
 }
 
-/// Store names after `shared.` in JS source (a text scan: strings and comments count too).
+fn import_spec(path: &Path) -> Value {
+    json!(format!("./{}", rel_str(path)))
+}
+
 fn shared_refs(src: &str) -> impl Iterator<Item = &str> {
     src.match_indices("shared.").filter_map(|(i, m)| {
-        let boundary = src[..i].chars().next_back().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'));
+        let boundary = src[..i].chars().next_back().is_none_or(|c| !is_ident_char(c));
         let rest = &src[i + m.len()..];
-        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$')).unwrap_or(rest.len());
+        let end = rest.find(|c: char| !is_ident_char(c)).unwrap_or(rest.len());
         (boundary && end > 0).then(|| &rest[..end])
     })
 }
 
 fn with_ignore_map(code: String) -> String {
     let lines = code.lines().count().max(1);
-    let map = serde_json::json!({
+    let map = json!({
         "version": 3,
         "sources": ["log.js"],
         "sourcesContent": [code],

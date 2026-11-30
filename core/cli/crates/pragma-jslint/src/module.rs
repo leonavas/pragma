@@ -1,4 +1,4 @@
-use crate::{LineIndex, parse, static_specifier};
+use crate::{LineIndex, parse, parse_valid, static_specifier, syntax_errors};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral, TemplateLiteral};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -7,13 +7,9 @@ use oxc_minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::module_record::{ExportExportName, ExportImportName, ImportImportName};
 
-/// Names exported by the module (`load`, `actions`, `ssr`, `GET`, `default`…), in source order. Empty if the file does not parse.
 pub fn exported_names(source: &str) -> Vec<String> {
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
-        return Vec::new();
-    }
+    let Some(ret) = parse_valid(&allocator, source) else { return Vec::new() };
     let record = &ret.module_record;
     let mut names: Vec<(u32, String)> = record
         .local_export_entries
@@ -39,10 +35,7 @@ pub enum Imported {
 
 pub fn imported_bindings(source: &str) -> Vec<(String, Imported)> {
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
-        return Vec::new();
-    }
+    let Some(ret) = parse_valid(&allocator, source) else { return Vec::new() };
     let record = &ret.module_record;
     let mut out: Vec<(String, Imported)> = Vec::new();
     for e in record.import_entries.iter().filter(|e| !e.is_type) {
@@ -81,10 +74,7 @@ pub fn package_alias(index: u32, name: Option<&str>) -> String {
 
 pub fn alias_package_imports(source: &str, alias: impl Fn(&str) -> Option<u32>) -> Result<String, String> {
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
-        return Ok(source.to_string());
-    }
+    let Some(ret) = parse_valid(&allocator, source) else { return Ok(source.to_string()) };
     let record = &ret.module_record;
     let mut statements: Vec<(Span, &'static str, String, Vec<String>)> = Vec::new();
     let mut push = |span: Span, kind: &'static str, spec: &str, part: String| match statements.iter_mut().find(|s| s.0 == span) {
@@ -146,8 +136,6 @@ pub fn alias_package_imports(source: &str, alias: impl Fn(&str) -> Option<u32>) 
     Ok(out)
 }
 
-/// Minifies and rewrites literal import/export/`import()` specifiers: `rewrite` returns the
-/// new specifier or `None` to keep it. Exported names are preserved.
 pub fn minify_with_imports(
     source: &str,
     rewrite: impl Fn(&str) -> Option<String>,
@@ -156,13 +144,10 @@ pub fn minify_with_imports(
     let ret = parse(&allocator, source);
     if ret.diagnostics.has_errors() {
         let lines = LineIndex::new(source);
-        let errors: Vec<String> = ret
-            .diagnostics
-            .errors()
-            .map(|e| {
-                let (line, column) =
-                    lines.position(source, e.labels.first().map_or(0, |l| l.offset()));
-                format!("{line}:{column} {}", e.message)
+        let errors: Vec<String> = syntax_errors(&ret)
+            .map(|(offset, message)| {
+                let (line, column) = lines.position(offset);
+                format!("{line}:{column} {message}")
             })
             .collect();
         return Err(errors.join("\n"));
@@ -231,7 +216,6 @@ impl<'a> VisitMut<'a> for ImportRewriter<'a, '_> {
     }
 }
 
-/// `import()` calls the build can follow: (span of the call, specifier).
 fn dynamic_imports(program: &Program) -> Vec<(Span, String)> {
     struct Found(Vec<(Span, String)>);
     impl<'a> Visit<'a> for Found {
@@ -247,8 +231,6 @@ fn dynamic_imports(program: &Program) -> Vec<(Span, String)> {
     found.0
 }
 
-/// `call('name')` / `stream('name')` with `call` and `stream` imported from 'pragma' and a literal
-/// name, with the byte offset of the name. Calls with a computed name are left out.
 pub fn action_calls(source: &str) -> Vec<(String, u32)> {
     struct Found<'s> {
         locals: Vec<&'s str>,
@@ -267,10 +249,7 @@ pub fn action_calls(source: &str) -> Vec<(String, u32)> {
         }
     }
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
-        return Vec::new();
-    }
+    let Some(ret) = parse_valid(&allocator, source) else { return Vec::new() };
     let locals = ret
         .module_record
         .import_entries
@@ -286,14 +265,9 @@ pub fn action_calls(source: &str) -> Vec<(String, u32)> {
     found.out
 }
 
-/// Keys of `export const actions = { … }`: empty when the module exports no `actions`, `None` when
-/// they cannot be known (syntax error, spread, computed key, value that is not an object literal).
 pub fn action_names(source: &str) -> Option<Vec<String>> {
     let allocator = Allocator::default();
-    let ret = parse(&allocator, source);
-    if ret.diagnostics.has_errors() {
-        return None;
-    }
+    let ret = parse_valid(&allocator, source)?;
     let record = &ret.module_record;
     if !record.star_export_entries.is_empty() {
         return None;

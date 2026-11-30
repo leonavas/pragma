@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-/// `node <entry>` process on an internal port, with the `Site` proxy pointing at it.
 pub struct Node {
     entry: PathBuf,
     cwd: PathBuf,
@@ -19,18 +18,15 @@ pub struct Node {
 }
 
 impl Node {
-    /// `dev`: shows `log.debug` (PRAGMA_LOG_LEVEL=debug) unless the environment sets a level.
     pub fn new(entry: PathBuf, cwd: PathBuf, dev: bool) -> Node {
         Node { entry, cwd, child: None, fingerprint: 0, dev, cf_config: None }
     }
 
-    /// `pragma dev --cf`: `env`, `ctx` and `caches` come from wrangler `getPlatformProxy` over `config`.
     pub fn with_cloudflare(mut self, config: PathBuf) -> Node {
         self.cf_config = Some(config);
         self
     }
 
-    /// Starts, restarts (if server code changed) or stops node according to the current build.
     pub async fn sync(&mut self, site: &Site) {
         if !self.entry.is_file() {
             self.stop().await;
@@ -130,7 +126,6 @@ fn cloudflare_fingerprint(config: &Path) -> u64 {
     hasher.finish()
 }
 
-/// Root wrangler config `pragma dev --cf` reads bindings from.
 pub fn cloudflare_config(root: &Path) -> Result<PathBuf, String> {
     let config = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"]
         .iter()
@@ -145,7 +140,7 @@ pub fn cloudflare_config(root: &Path) -> Result<PathBuf, String> {
 
 fn fingerprint(dir: &Path) -> u64 {
     let mut files = Vec::new();
-    collect(dir, &mut files);
+    crate::walk_files(dir, &mut files);
     files.sort();
     let mut hasher = std::hash::DefaultHasher::new();
     for path in files {
@@ -153,14 +148,6 @@ fn fingerprint(dir: &Path) -> u64 {
         std::fs::read(&path).unwrap_or_default().hash(&mut hasher);
     }
     hasher.finish()
-}
-
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() { collect(&path, out) } else { out.push(path) }
-    }
 }
 
 #[cfg(test)]
