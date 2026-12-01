@@ -12,12 +12,14 @@ pub(crate) fn rewrite(nodes: &mut [Node], assets: &mut PublicAssets, w: &mut Wri
         if e.is("img") {
             add_size(e, assets);
         }
-        if prod && (e.is("img") || e.is("source") || e.is("video")) {
+        let preload = e.is("link") && e.value("rel").is_some_and(|r| r.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload")));
+        if prod && (e.is("img") || e.is("source") || e.is("video") || preload) {
             for a in &mut e.attrs {
                 let Some(value) = &a.value else { continue };
                 let hashed = match a.name.to_ascii_lowercase().as_str() {
                     "src" | "poster" => assets.url(value, w),
-                    "srcset" => srcset(value, |url| assets.url(url, w)),
+                    "href" if preload => assets.url(value, w),
+                    "srcset" | "imagesrcset" => srcset(value, |url| assets.url(url, w)),
                     _ => None,
                 };
                 if hashed.is_some() {

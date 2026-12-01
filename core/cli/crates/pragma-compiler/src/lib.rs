@@ -88,6 +88,12 @@ fn url_safe(path: &str) -> String {
     rolldown_utils::sanitize_filename::default_sanitize_relative_file_name(path).into_owned()
 }
 
+/// Name of a hashed copy of a public file: only characters a URL carries as they are. Workers assets
+/// answer a name with `@` (`logo@2x.webp`) with a redirect to its percent-encoded form.
+fn asset_safe(path: &str) -> String {
+    path.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/') { c } else { '-' }).collect()
+}
+
 fn gzip_len(bytes: &[u8]) -> u64 {
     miniz_oxide::deflate::compress_to_vec(bytes, 6).len() as u64 + 18
 }
@@ -219,7 +225,7 @@ impl PublicAssets {
                 let file = Path::new(&rel);
                 let stem = file.with_extension("");
                 let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-                let url = format!("/assets/{}-{}{ext}", url_safe(&rel_str(&stem)), hash8(&bytes));
+                let url = format!("/assets/{}-{}{}", asset_safe(&url_safe(&rel_str(&stem))), hash8(&bytes), asset_safe(&ext));
                 w.write_url(&url, &bytes, true);
                 url
             });
@@ -792,6 +798,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         if !is_404 && !page.pattern.contains(':') {
             mark_current(&mut exp.body, &page.pattern, false);
         }
+        img::rewrite(&mut exp.head, assets, w, prod);
         img::rewrite(&mut exp.body, assets, w, prod);
         diags.extend(img::check(&p.files, &exp.body));
         diags.extend(a11y::check(&p.files, &exp.body));

@@ -105,6 +105,11 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
   async function asset(request, env) {
     let res = await env.ASSETS.fetch(request)
     if (new URL(request.url).pathname.startsWith(ASSETS)) {
+      const to = res.status >= 301 && res.status <= 308 && res.headers.get('location')
+      if (to && new URL(to, request.url).pathname.startsWith(ASSETS)) {
+        request = new Request(new URL(to, request.url), request)
+        res = await env.ASSETS.fetch(request)
+      }
       for (const ms of [150, 400]) {
         if (res.status !== 503) break
         await new Promise(r => setTimeout(r, ms))
