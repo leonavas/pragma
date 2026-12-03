@@ -1,3 +1,5 @@
 .pragma/dev/
 dist/
 node_modules/
+/.claude/skills/pragma
+/.agents/skills/pragma

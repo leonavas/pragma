@@ -56,7 +56,7 @@ Same content as the HTML pages, in markdown. No hidden text, nothing written onl
 
 A request for `/` or `/agents` with `Accept: text/markdown` gets the markdown file instead of the HTML. One doc per file:
 
-- [App rules (AGENTS.md)](https://pragma.leonavas.com/docs/rules.md): the rules every pragma app follows; read first
+- [App rules (SKILL.md)](https://pragma.leonavas.com/docs/rules.md): the rules every pragma app follows; read first
 - [App structure](https://pragma.leonavas.com/docs/structure.md): where each file goes, pragma.json
 - [HTML syntax](https://pragma.leonavas.com/docs/syntax.md): HTML directives ({path}, :, ., @, $) and blocks
 - [Components](https://pragma.leonavas.com/docs/components.md): components, props, slots
@@ -81,7 +81,7 @@ This page and the landing page expose these tools to agents in the browser, as d
 - `get_setup_instructions`: Get the commands to install pragma and create an app, plus a prompt for a coding agent, for a short app description
   - `app`: What the app does, in one sentence, written to follow 'create a pragma app that'
 - `get_pragma_docs`: Get one pragma framework doc as markdown, by topic; read rules first, then the topic you need
-  - `topic`: Doc to read: rules is AGENTS.md, the others are the files in .pragma/docs
+  - `topic`: Doc to read: rules is SKILL.md, the others are the files in .pragma/docs
 
 ## Still reading?
 

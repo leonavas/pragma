@@ -2,7 +2,7 @@
 
 > pragma is a web framework built for coding agents. An app is native HTML, CSS and plain JavaScript (never TypeScript) with a closed set of directives; a Rust CLI compiles, lints and validates it and answers every error with the file, the line, the rule and the fix. Pages ship prebuilt with only the JavaScript they use, and every form is a WebMCP tool by default.
 
-This file has everything needed to build a pragma app: install, the loop, the app rules (AGENTS.md) and every doc. Index: https://pragma.leonavas.com/llms.txt. Each part is also a separate file under https://pragma.leonavas.com/docs/.
+This file has everything needed to build a pragma app: install, the loop, the app rules (SKILL.md) and every doc. Index: https://pragma.leonavas.com/llms.txt. Each part is also a separate file under https://pragma.leonavas.com/docs/.
 
 ## Install and create
 
@@ -40,14 +40,14 @@ pragma upgrade
 ## The loop
 
 1. Validate the pragma version (`pragma -V` vs `.pragma/version`); run `pragma self-update` and `pragma upgrade` if outdated.
-2. Read `AGENTS.md` in the app (the rules below), then the doc for the task in `.pragma/docs/`.
+2. Read `.pragma/docs/SKILL.md` in the app (the rules below; `AGENTS.md` points to it), then the doc for the task in `.pragma/docs/`.
 3. Write the code: one `.html` per page or component, plain JS, utility classes.
 4. Run `pragma check --strict` and fix every error and warning at its cause, never around the rule.
 5. Finish when `pragma check --strict` prints no problems. `pragma build` writes `dist/`.
 
 ## Contents
 
-- [App rules (AGENTS.md)](https://pragma.leonavas.com/docs/rules.md): the rules every pragma app follows; read first
+- [App rules (SKILL.md)](https://pragma.leonavas.com/docs/rules.md): the rules every pragma app follows; read first
 - [App structure](https://pragma.leonavas.com/docs/structure.md): where each file goes, pragma.json
 - [HTML syntax](https://pragma.leonavas.com/docs/syntax.md): HTML directives ({path}, :, ., @, $) and blocks
 - [Components](https://pragma.leonavas.com/docs/components.md): components, props, slots
@@ -69,9 +69,9 @@ pragma upgrade
 
 Source: https://pragma.leonavas.com/docs/rules.md
 
-# AGENTS.md
+# pragma
 
-A pragma app uses native HTML, CSS, and JS with pragma, a small, opinionated framework, and no UI framework. Read the relevant file in `.pragma/docs/` before you change code.
+A pragma app uses native HTML, CSS, and JS with pragma, a small, opinionated framework, and no UI framework. Read the relevant file in this folder before you change code.
 
 ## Version check
 
@@ -163,6 +163,8 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 ```
 <app>/
   AGENTS.md  CLAUDE.md
+  .claude/skills/pragma    link to .pragma/docs/ (created by pragma; ignored by git)
+  .agents/skills/pragma    link to .pragma/docs/ (created by pragma; ignored by git)
   pragma.json              { "name": "app", "lang": "en", "webmcp": true }
   package.json             optional: npm packages in dependencies (packages.md)
   routes/
@@ -185,7 +187,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
     theme.css              tokens and global custom classes
   utils/                   pure functions
   public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS url(/…) or a static <img>/<source>/<video> names also get a hashed /assets/ copy
-  .pragma/                 framework (runtime, docs, base.css, version); do not edit
+  .pragma/                 framework (runtime, docs and the pragma skill SKILL.md, base.css, version); do not edit
 ```
 
 ## `pragma.json`
@@ -2252,7 +2254,7 @@ Source: https://pragma.leonavas.com/docs/cli.md
 | `pragma build [--allow-outdated-core]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). |
 | `pragma build --explain [route]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
-| `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Never edits files outside `.pragma/`. |
+| `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Outside `.pragma/`, it only creates the skill links and adds them to `.gitignore` (see below). |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
 
 Run `pragma check --strict` before you finish. Fix all errors and warnings.
@@ -2265,6 +2267,7 @@ Fix the root cause; do not work around a rule.
 - Compare `pragma -V` with `.pragma/version`.
 - If they differ, or if `pragma check` reports `app/core-outdated`, run `pragma upgrade`.
 - Run `pragma self-update [version]` to update the CLI binary.
+- `.pragma/docs/SKILL.md` is the `pragma` skill. `pragma new`, `dev`, `check`, `build`, and `upgrade` link `.claude/skills/pragma` and `.agents/skills/pragma` to `.pragma/docs/` (a symlink, a junction on Windows without symlink rights, else a copy). `new` and `upgrade` add the two paths to `.gitignore`. Do not commit the links.
 
 ## Rules
 

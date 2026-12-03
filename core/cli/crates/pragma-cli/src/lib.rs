@@ -5,6 +5,7 @@ mod node;
 mod report;
 pub mod self_update;
 pub mod server;
+pub mod skill;
 pub mod upgrade;
 
 use report::{print_diagnostics, print_summary};
@@ -24,6 +25,7 @@ usage:
   pragma check [--strict]                       check HTML, CSS and JS (--strict: warnings become errors)
   pragma serve [--port 3000] [--host 127.0.0.1] serve dist/ as in production
   pragma upgrade                                update .pragma/ (runtime, docs, base.css) to this version
+                                                and link the pragma skill (.claude/skills, .agents/skills)
   pragma self-update [version]                  update the pragma CLI binary from GitHub Releases
 
 options:
@@ -136,6 +138,8 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
         return Err("usage: pragma new <dir>".into());
     };
     let created = new::create(Path::new(dir))?;
+    install_skill(Path::new(dir));
+    skill::ignore(Path::new(dir))?;
     if created.non_empty {
         let kept = if created.skipped > 0 { format!(" ({} kept)", created.skipped) } else { String::new() };
         eprintln!("{} directory '{dir}' is not empty; existing files were not overwritten{kept}", report::err().yellow("warning:"));
@@ -149,6 +153,7 @@ fn cmd_dev(args: &[String]) -> Result<i32, String> {
     let args = parse_options(args, &["port", "host"], &["cf"])?;
     let port = args.port(5180)?;
     let root = app_root()?;
+    install_skill(&root);
     if let Some(warning) = upgrade::outdated(&root) {
         print_diagnostics(&root, &[warning]);
         eprintln!("{} pages may fail to render with an old .pragma/ (e.g. SSR \"unknown op\"); run `pragma upgrade`\n", report::err().yellow("warning:"));
@@ -173,6 +178,7 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
     let args = parse(args, &[], &["allow-outdated-core", "explain"])?;
     let explain = explain_arg(&args)?;
     let root = app_root()?;
+    install_skill(&root);
     match upgrade::build_gate(&root, args.flag("allow-outdated-core")) {
         Ok(warning) => print_diagnostics(&root, warning.as_slice()),
         Err((error, message)) => {
@@ -203,6 +209,7 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
 fn cmd_check(args: &[String]) -> Result<i32, String> {
     let strict = parse_options(args, &[], &["strict"])?.flag("strict");
     let root = app_root()?;
+    install_skill(&root);
     let mut diagnostics: Vec<_> = upgrade::outdated(&root).into_iter().collect();
     diagnostics.extend(pragma_compiler::check(&root));
     let status = check_status(&mut diagnostics, strict);
@@ -219,6 +226,10 @@ fn cmd_upgrade(args: &[String]) -> Result<i32, String> {
     let version = env!("CARGO_PKG_VERSION");
     let prev = upgrade::installed_version(&root);
     let changes = upgrade::upgrade(&root)?;
+    install_skill(&root);
+    if skill::ignore(&root)? {
+        println!("  updated  .gitignore (pragma skill links)");
+    }
     if changes.is_empty() {
         println!(".pragma/ is already at pragma {version}");
         return Ok(0);
@@ -231,7 +242,7 @@ fn cmd_upgrade(args: &[String]) -> Result<i32, String> {
     let untouched = if changes.removes_legacy_files() {
         "the old core/ files listed above were removed; your other files were not touched"
     } else {
-        "files outside .pragma/ were not touched"
+        "other files outside .pragma/ were not touched"
     };
     let span = match prev {
         Some(from) if from != version => format!("from {from} to {version}"),
@@ -250,6 +261,12 @@ fn cmd_self_update(args: &[String]) -> Result<i32, String> {
     };
     self_update::run(requested)?;
     Ok(0)
+}
+
+fn install_skill(root: &Path) {
+    for problem in skill::install(root) {
+        eprintln!("{} {problem}", report::err().yellow("warning:"));
+    }
 }
 
 fn check_status(diagnostics: &mut [pragma_diag::Diagnostic], strict: bool) -> i32 {

@@ -74,7 +74,7 @@ app created in my-app (41 files)
   pragma dev</code></pre>
         </c-terminal>
         <div class="prose">
-          <p>The app ships an <code>AGENTS.md</code> (and a <code>CLAUDE.md</code> that includes it) with the syntax in a dozen lines, the rules the compiler enforces and a table that maps each task to one file in <code>.pragma/docs/</code>. A coding agent reads that first; you can too. The docs are short on purpose: every page fits in a context window.</p>
+          <p>The app ships a <code>pragma</code> skill: <code>.pragma/docs/SKILL.md</code> has the syntax in a dozen lines, the rules the compiler enforces and a table that maps each task to one file next to it. <code>AGENTS.md</code> (and a <code>CLAUDE.md</code> that includes it) points to it, and the CLI links <code>.claude/skills/pragma</code> and <code>.agents/skills/pragma</code> to <code>.pragma/docs/</code>. A coding agent reads that first; you can too. The docs are short on purpose: every page fits in a context window.</p>
         </div>
       </section>
 
@@ -109,7 +109,7 @@ app created in my-app (41 files)
         </div>
         <c-terminal title="my-app/">
           <pre tabindex="0" aria-label="Files of a new app"><code><span class="term-ink">pragma.json</span>               name, lang and webmcp
-<span class="term-ink">AGENTS.md</span>  CLAUDE.md      rules for coding agents
+<span class="term-ink">AGENTS.md</span>  CLAUDE.md      point coding agents to the pragma skill
 <span class="term-ink">routes/</span>
   _layout.html            header, footer, site-wide &lt;head&gt;; &lt;slot&gt; is the page
   _404.html               unknown URLs

@@ -24,7 +24,7 @@ and every form is a tool an agent can call.
 - **Small.** A small, opinionated framework. JavaScript in proportion to interaction: a page with
   no interaction ships none, and an interactive page loads only the runtime modules it uses (the
   build infers them, no flags). `pragma build` prints the first-load JS of each route.
-- **Agent-first.** Every app ships with `AGENTS.md` and its docs. `pragma check` answers with file,
+- **Agent-first.** Every app ships with `AGENTS.md` and a `pragma` skill (its docs). `pragma check` answers with file,
   line, column, rule and fix. Every `<form>` is a WebMCP tool, and a page can answer in markdown.
 - **One binary.** The CLI compiles, checks, serves and bundles npm packages. No Vite, no esbuild, no
   config. Plain JavaScript, never TypeScript.

@@ -7,7 +7,7 @@ const templates = new URL('./', import.meta.url)
 const publicRoot = new URL('public/', siteRoot)
 
 const topics = [
-  { id: 'rules', file: 'starter/AGENTS.md', title: 'App rules (AGENTS.md)', summary: 'the rules every pragma app follows; read first' },
+  { id: 'rules', file: 'docs/SKILL.md', title: 'App rules (SKILL.md)', summary: 'the rules every pragma app follows; read first' },
   { id: 'structure', summary: 'where each file goes, pragma.json' },
   { id: 'syntax', summary: 'HTML directives ({path}, :, ., @, $) and blocks' },
   { id: 'components', summary: 'components, props, slots' },
@@ -33,12 +33,12 @@ async function readText(url) {
 }
 
 async function loadTopics() {
-  const files = (await readdir(new URL('docs/', coreRoot))).filter(name => name.endsWith('.md'))
+  const files = (await readdir(new URL('docs/', coreRoot))).filter(name => name.endsWith('.md') && name !== 'SKILL.md')
   for (const name of files) {
     if (!topics.some(topic => topic.id === name.slice(0, -3))) drift.push('core/docs/' + name + ' is not in the topics of generate.server.js')
   }
   return Promise.all(topics.map(async topic => {
-    const markdown = (await readText(new URL(topic.file ?? 'docs/' + topic.id + '.md', coreRoot))).trim()
+    const markdown = (await readText(new URL(topic.file ?? 'docs/' + topic.id + '.md', coreRoot))).replace(/^---\n[\s\S]*?\n---\n/, '').trim()
     const heading = markdown.match(/^# (.+)$/m)
     return { ...topic, markdown, title: topic.title ?? heading[1].replaceAll('`', '') }
   }))

@@ -9,7 +9,7 @@
 | `pragma build [--allow-outdated-core]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). |
 | `pragma build --explain [route]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
-| `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Never edits files outside `.pragma/`. |
+| `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Outside `.pragma/`, it only creates the skill links and adds them to `.gitignore` (see below). |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
 
 Run `pragma check --strict` before you finish. Fix all errors and warnings.
@@ -22,6 +22,7 @@ Fix the root cause; do not work around a rule.
 - Compare `pragma -V` with `.pragma/version`.
 - If they differ, or if `pragma check` reports `app/core-outdated`, run `pragma upgrade`.
 - Run `pragma self-update [version]` to update the CLI binary.
+- `.pragma/docs/SKILL.md` is the `pragma` skill. `pragma new`, `dev`, `check`, `build`, and `upgrade` link `.claude/skills/pragma` and `.agents/skills/pragma` to `.pragma/docs/` (a symlink, a junction on Windows without symlink rights, else a copy). `new` and `upgrade` add the two paths to `.gitignore`. Do not commit the links.
 
 ## Rules
 

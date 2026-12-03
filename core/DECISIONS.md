@@ -842,6 +842,13 @@ entries hold only the what and the why.
 
 ## Agent-first and WebMCP
 
+- **[firm]** (2026-12-03) The app rules are the `pragma` skill: `core/docs/SKILL.md` (Agent Skills
+  frontmatter) next to the docs, so `.pragma/docs/` is the skill folder. `AGENTS.md` only points to
+  it. `new`, `dev`, `check`, `build` and `upgrade` link `.claude/skills/pragma` and
+  `.agents/skills/pragma` to `.pragma/docs/` (symlink, then junction on Windows, then copy);
+  `new` and `upgrade` add them to `.gitignore`. *Why:* one source for the rules; committed
+  symlinks become text files on Windows (`core.symlinks=false`), so the links stay local and every
+  command recreates them; an agent on a fresh clone reads `AGENTS.md`, which names the file.
 - **[firm]** pragma is a framework for agents, both ways: agents build with it, and the apps
   they build are usable by agents. *Why:* people building with LLMs still reach for React or
   Angular out of habit and pay in performance. Others skip frameworks and write plain HTML and

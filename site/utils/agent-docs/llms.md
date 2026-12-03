@@ -2,7 +2,7 @@
 
 > pragma is a web framework built for coding agents. An app is native HTML, CSS and plain JavaScript (never TypeScript) with a closed set of directives; a Rust CLI compiles, lints and validates it and answers every error with the file, the line, the rule and the fix. Pages ship prebuilt with only the JavaScript they use, and every form is a WebMCP tool by default.
 
-To build an app with pragma, read {{origin}}/llms-full.txt: install commands, version checks, the app rules (AGENTS.md) and every doc in one file. Each doc is also a separate markdown file below. Every app created with `pragma new` has the same docs in `.pragma/docs/`, its version in `.pragma/version`, and the rules in `AGENTS.md`.
+To build an app with pragma, read {{origin}}/llms-full.txt: install commands, version checks, the app rules (SKILL.md) and every doc in one file. Each doc is also a separate markdown file below. Every app created with `pragma new` has the same docs in `.pragma/docs/`, its version in `.pragma/version`, and the rules in `.pragma/docs/SKILL.md`, also linked as the `pragma` skill in `.claude/skills/` and `.agents/skills/`; `AGENTS.md` points to it.
 
 ## Version and update
 

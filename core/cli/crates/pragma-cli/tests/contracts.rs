@@ -36,7 +36,7 @@ fn pragma_exports_match_the_runtime_services_and_the_docs() {
     });
     assert_eq!(set(keys), set(PRAGMA_EXPORTS.iter().copied()), "core/runtime/page.js services");
     let import_list = |text: &str, label: &str| set(between(text, &format!("{label}`import {{ "), " } from 'pragma'").split(", "));
-    assert_eq!(import_list(&read("core/starter/AGENTS.md"), "Import services from `'pragma'`: "), set(PRAGMA_EXPORTS.iter().copied()), "core/starter/AGENTS.md");
+    assert_eq!(import_list(&read("core/docs/SKILL.md"), "Import services from `'pragma'`: "), set(PRAGMA_EXPORTS.iter().copied()), "core/docs/SKILL.md");
     assert_eq!(import_list(&read("core/SPEC.md"), "Services: "), set(PRAGMA_EXPORTS.iter().copied()), "core/SPEC.md");
 }
 
@@ -45,9 +45,9 @@ fn short_names_match_the_docs() {
     let cli = read("core/docs/cli.md");
     let listed = between(&cli, "names under 3 chars except `", "`");
     assert_eq!(set(listed.split(' ')), set(SHORT_OK.iter().copied()), "core/docs/cli.md");
-    let agents = read("core/starter/AGENTS.md");
+    let agents = read("core/docs/SKILL.md");
     let listed = backticked(between(&agents, "names, except ", ", and parameters"));
-    assert_eq!(listed, set(SHORT_OK.iter().copied()), "core/starter/AGENTS.md");
+    assert_eq!(listed, set(SHORT_OK.iter().copied()), "core/docs/SKILL.md");
 }
 
 #[test]
