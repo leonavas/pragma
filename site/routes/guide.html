@@ -237,17 +237,16 @@ routes/broken.html:19:3 <span class="term-err">error</span> <span class="term-in
       <section class="doc-section" aria-labelledby="performance">
         <h2 id="performance">Performance</h2>
         <div class="prose">
-          <p><code>pragma build</code> prints the JS each page loads, gzip, runtime included, and the CSS size. The numbers are information only: no limit fails the build.</p>
+          <p><code>pragma build</code> prints the JS each page loads (raw, gzip and brotli, runtime included) and the CSS size, gzip. The numbers are information only: no limit fails the build.</p>
         </div>
         <c-terminal title="~/my-app">
           <pre tabindex="0" aria-label="The size report of a build"><code><span class="term-cmd">pragma build</span>
-page     JS gzip
-/        12.5 KB
-CSS       3.9 KB
+page      JS raw   JS gzip     JS br  CSS gzip
+/        15.1 KB    6.7 KB    6.5 KB    4.1 KB
 1 page(s)</code></pre>
         </c-terminal>
         <div class="prose">
-          <p>A page with no script of its own costs 8.7 kB gzip, all of it runtime. When a page grows, make the code smaller. What the build does to keep pages small:</p>
+          <p>A page with no interaction loads no JS. When a page grows, make the code smaller. What the build does to keep pages small:</p>
           <ul>
             <li>Every route is prebuilt HTML, and a page with a <code>load</code> starts its data fetch from an inline script in <code>&lt;head&gt;</code>, before any module runs.</li>
             <li>Exactly the modules a page imports get a <code>modulepreload</code>. Modules are minified and hashed one by one; there is no app bundle.</li>
@@ -263,17 +262,15 @@ CSS       3.9 KB
       <section class="doc-section" aria-labelledby="build">
         <h2 id="build">Build</h2>
         <div class="prose">
-          <p><code>pragma build</code> writes <code>dist/</code> and prints the JS each page loads and the CSS size, gzip. The same binary bundles npm packages with rolldown, so a build with dependencies needs nothing else either.</p>
+          <p><code>pragma build</code> writes <code>dist/</code> and prints the JS each page loads and the CSS size. The same binary bundles npm packages with rolldown, so a build with dependencies needs nothing else either.</p>
         </div>
         <c-terminal title="~/my-app">
           <pre tabindex="0" aria-label="pragma build output and the dist folder"><code><span class="term-cmd">pragma build</span>
-<span class="term-dim">page      JS gzip</span>
-/         <span class="term-ink">10.0 KB</span>
-/about     <span class="term-ink">8.7 KB</span>
-/orders    <span class="term-ink">8.7 KB</span>
-CSS        <span class="term-ink">4.1 KB</span>
-3 page(s), with server
-<span class="term-ok">dist/ built in 6 ms</span>
+<span class="term-dim">page       JS raw   JS gzip     JS br  CSS gzip</span>
+/         16.8 KB    <span class="term-ink">7.8 KB</span>    7.5 KB    4.1 KB
+/about     0.0 KB    <span class="term-ink">0.0 KB</span>    0.0 KB    2.8 KB
+/orders   20.7 KB    <span class="term-ink">9.8 KB</span>    9.3 KB    2.8 KB
+<span class="term-ok">3 page(s), with server</span>
 <span class="term-cmd">find dist -type f -not -path "*/assets/*" -not -path "*/server/core/*"</span>
 dist/client/index.html
 dist/client/about.html

@@ -16,7 +16,7 @@ with all five is `design/logo/index.html` at commit `b4a26e1`.
 - `font/build_reto.py`: source of the Pragma Reto font. Each glyph is a set of rectangles on a grid
   (stroke 3, x-height 16, cap height 22, descender 8). `font/specimen.html` shows all glyphs.
   `font/martian-mono.woff2` is used by the specimen and by the OG page.
-- `og/og.html`: source of `site/public/og.png`.
+- `og/og.html`: source of `site/public/og.png`. The background is the particle field of the explainer video (`video/film/src/particles.sksl`) ported to WebGL, one frozen frame. After a change, bump `?v=` on `og:image` in `site/routes/_layout.html` so X and others fetch it again.
 
 ## Commands
 

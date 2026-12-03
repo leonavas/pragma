@@ -7,17 +7,84 @@
   @font-face { font-family: "Pragma Reto"; src: url("../font/pragma-reto.ttf"); }
   @font-face { font-family: "Martian Mono"; src: url("../font/martian-mono.woff2") format("woff2-variations"); font-weight: 100 800; font-stretch: 75% 112.5%; }
   html, body { margin: 0; }
-  body { width: 1200px; height: 630px; box-sizing: border-box; padding: 72px 84px 64px; background: #0c0d10; color: #eceef2; display: flex; flex-direction: column; justify-content: space-between; font-family: "Martian Mono", monospace; }
-  svg { display: block; }
+  body { position: relative; overflow: hidden; width: 1200px; height: 630px; box-sizing: border-box; padding: 72px 84px 64px; background: #090b0d; color: #eceef2; display: flex; flex-direction: column; justify-content: space-between; font-family: "Martian Mono", monospace; }
+  canvas { position: absolute; inset: 0; z-index: 0; }
+  body > :not(canvas) { position: relative; z-index: 1; }
+  svg { display: block; overflow: visible; }
+  svg .mark { filter: drop-shadow(0 0 10px rgb(200 245 96 / .55)); }
   h1 { margin: 0; font: 400 80px/1.16 "Pragma Reto", monospace; }
   h1 span { color: #c8f560; }
-  .foot { border-top: 1px solid #2f343c; padding-top: 28px; font-size: 22px; line-height: 1.75; color: #8a8f98; }
-  .foot b { font-weight: 400; color: #c8f560; }
+  .foot { border-top: 1px solid #2f343c; padding-top: 28px; font-size: 24px; line-height: 1.6; color: #8a8f98; }
 </style>
 </head>
 <body>
-  <svg width="240" height="54" viewBox="0 0 160 36" aria-label="pragma"><g transform="translate(-8.80 -2.40) scale(1.350)"><path d="M8 4H12V28H8Z" fill="#c8f560"/><path d="M16 8L21 13L16 18" fill="none" stroke="#c8f560" stroke-width="4" stroke-linecap="square"/></g><g transform="translate(32.00 6.00) scale(1)" fill="#eceef2" fill-rule="evenodd"><path d="M0 1H16V17H3V25H0ZM3 4V14H13V4Z"/><path d="M22 1H33V4H25V17H22Z"/><path d="M36.5 1H52.5V17H36.5V7.5H49.5V4H36.5ZM39.5 10.5V14H49.5V10.5Z"/><path d="M58.5 1H74.5V25H58.5V22H71.5V17H58.5ZM61.5 4V14H71.5V4Z"/><path d="M80.5 1H102.5V17H99.5V4H93V17H90V4H83.5V17H80.5Z"/><path d="M108.5 1H124.5V17H108.5V7.5H121.5V4H108.5ZM111.5 10.5V14H121.5V10.5Z"/></g></svg>
+  <canvas width="1200" height="630"></canvas>
+  <svg width="240" height="54" viewBox="0 0 160 36" aria-label="pragma"><g class="mark" transform="translate(-8.80 -2.40) scale(1.350)"><path d="M8 4H12V28H8Z" fill="#c8f560"/><path d="M16 8L21 13L16 18" fill="none" stroke="#c8f560" stroke-width="4" stroke-linecap="square"/></g><g transform="translate(32.00 6.00) scale(1)" fill="#eceef2" fill-rule="evenodd"><path d="M0 1H16V17H3V25H0ZM3 4V14H13V4Z"/><path d="M22 1H33V4H25V17H22Z"/><path d="M36.5 1H52.5V17H36.5V7.5H49.5V4H36.5ZM39.5 10.5V14H49.5V10.5Z"/><path d="M58.5 1H74.5V25H58.5V22H71.5V17H58.5ZM61.5 4V14H71.5V4Z"/><path d="M80.5 1H102.5V17H99.5V4H93V17H90V4H83.5V17H80.5Z"/><path d="M108.5 1H124.5V17H108.5V7.5H121.5V4H108.5ZM111.5 10.5V14H121.5V10.5Z"/></g></svg>
   <h1>Native web apps,<br>with rules an agent<br><span>can't bend.</span></h1>
-  <div class="foot">prebuilt HTML · closed directives · Rust CLI<br>starter page: <b>10.0 KB</b> JS · <b>4.1 KB</b> CSS · built in <b>6 ms</b></div>
+  <div class="foot">the web framework for agents</div>
+
+<script id="frag" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 res;
+uniform vec2 focus;
+uniform float tt;
+uniform float energy;
+const vec3 LIME = vec3(0.784, 0.961, 0.376);
+float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vec2 c = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y);
+  vec2 uv = c / res;
+  float d = length((c - focus) / res.y);
+  vec3 col = vec3(0.035, 0.042, 0.050) + vec3(0.030, 0.040, 0.030) * exp(-d * d * 3.0);
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i);
+    vec2 p = vec2(h1(fi + 1.0), h1(fi + 7.3)) * res;
+    p += vec2(sin(tt * 0.07 + fi), cos(tt * 0.05 + fi * 1.7)) * 60.0;
+    float r = mix(40.0, 150.0, h1(fi + 3.1));
+    float k = smoothstep(r, r * 0.55, length(c - p));
+    col += LIME * k * mix(0.020, 0.060, h1(fi + 9.9)) * (0.7 + 0.6 * energy);
+  }
+  for (int layer = 0; layer < 3; layer++) {
+    float fl = float(layer);
+    float cell = 46.0 + fl * 30.0;
+    float speed = 10.0 + fl * 9.0;
+    vec2 q = c + vec2(0.0, tt * speed);
+    vec2 id = floor(q / cell);
+    vec2 o = vec2(h2(id + fl), h2(id + fl + 5.0));
+    vec2 pc = (id + 0.15 + 0.7 * o) * cell - vec2(0.0, tt * speed);
+    pc += (focus - pc) * 0.05 * energy;
+    float s = mix(0.8, 2.4, h2(id * 1.3 + fl)) * (1.0 + 0.4 * fl);
+    float tw = 0.55 + 0.45 * sin(tt * (1.0 + 2.0 * h2(id + 2.0)) + 6.28 * h2(id + 3.0));
+    float keep = step(mix(0.62, 0.40, energy), h2(id + fl * 11.0));
+    float g = exp(-pow(length(c - pc) / s, 2.0));
+    col += LIME * g * tw * keep * mix(0.55, 0.95, energy) * (0.6 + 0.2 * fl);
+  }
+  float v = smoothstep(1.25, 0.25, length((uv - 0.5) * vec2(1.25, 1.0)));
+  col *= mix(0.55, 1.0, v);
+  float n = fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453);
+  col += (n - 0.5) * 0.018;
+  gl_FragColor = vec4(col, 1.0);
+}
+</script>
+<script>
+  const canvas = document.querySelector('canvas')
+  const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true })
+  const compile = (type, source) => { const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader); return shader }
+  const program = gl.createProgram()
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }'))
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, document.getElementById('frag').textContent))
+  gl.linkProgram(program)
+  gl.useProgram(program)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+  gl.uniform2f(gl.getUniformLocation(program, 'res'), 1200, 630)
+  gl.uniform2f(gl.getUniformLocation(program, 'focus'), 260, 200)
+  gl.uniform1f(gl.getUniformLocation(program, 'tt'), 41)
+  gl.uniform1f(gl.getUniformLocation(program, 'energy'), 0.75)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+</script>
 </body>
 </html>

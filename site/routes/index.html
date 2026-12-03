@@ -144,13 +144,11 @@ pragma 0.1.0</code></pre>
       </article>
       <article class="rule">
         <h3 class="rule-name">Small</h3>
-        <p class="rule-text">The starter page loads 12.5 kB of JavaScript, gzip, router and runtime included. Each page preloads only the modules it imports, and pragma build prints the JS size of each page.</p>
+        <p class="rule-text">The starter page loads 6.7 kB of JavaScript, gzip, router and runtime included. A page with no interaction loads none. Each page preloads only the modules it imports, and pragma build prints the JS size of each page.</p>
         <pre class="rule-code"><code><span class="text-accent-text">$</span> pragma build
-page     JS gzip
-/        <span class="text-ink">12.5 KB</span>
-CSS       <span class="text-ink">3.9 KB</span>
-1 page(s)
-dist/ built in 14 ms</code></pre>
+page      JS raw   JS gzip     JS br  CSS gzip
+/        15.1 KB    <span class="text-ink">6.7 KB</span>    6.5 KB    4.1 KB
+1 page(s)</code></pre>
       </article>
       <article class="rule">
         <h3 class="rule-name">Agent-first</h3>

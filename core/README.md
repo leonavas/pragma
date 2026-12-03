@@ -56,10 +56,9 @@ Pending:
   then update the numbers in the root `README.md` ("Small") and the site.
 - Lint idea: CSS selectors on attributes that leave the HTML (`[data-prop-*]`, `[data-text]`,
   `[data-on-*]`…) match nothing now; `site` frame and v3chat logo used `[data-prop-*]`.
-- Site copy still describes the old model: `site/routes/guide.html` (Performance list, `pragma
-  build` table, head order with route JSON and boot module, "8.7 kB of runtime"),
-  `site/routes/index.html` and `site/utils/agent-docs/index.md` ("12.5 kB"). Update with the
-  measured numbers, then `npm run agent-docs`.
+- Site copy still describes the old model in `site/routes/guide.html` (Performance list, head order
+  with route JSON and boot module). The build tables and sizes on the site and the OG image are
+  measured with v0.4.6 (starter `/` 6.7 kB gzip).
 - CLI help says "HTML, CSS and JS without a framework" (`pragma-cli/src/lib.rs`, and the copy in
   `site/routes/guide.html`): align with "a small, opinionated framework".
 

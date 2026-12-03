@@ -144,15 +144,13 @@ Braces put a value in text, a colon binds an attribute, a dot a class, an at sig
 
 ### Small
 
-The starter page loads 12.5 kB of JavaScript, gzip, router and runtime included. Each page preloads only the modules it imports, and pragma build prints the JS size of each page.
+The starter page loads 6.7 kB of JavaScript, gzip, router and runtime included. A page with no interaction loads none. Each page preloads only the modules it imports, and pragma build prints the JS size of each page.
 
 ```
 $ pragma build
-page     JS gzip
-/        12.5 KB
-CSS       3.9 KB
+page      JS raw   JS gzip     JS br  CSS gzip
+/        15.1 KB    6.7 KB    6.5 KB    4.1 KB
 1 page(s)
-dist/ built in 14 ms
 ```
 
 ### Agent-first
