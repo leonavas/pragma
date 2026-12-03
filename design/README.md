@@ -25,7 +25,8 @@ with all five is `design/logo/index.html` at commit `b4a26e1`.
 uv run --no-project --with fonttools --with brotli design/font/build_reto.py
 
 # Open Graph image
-playwright screenshot --viewport-size=1200,630 "file://$PWD/design/og/og.html" site/public/og.png
+playwright screenshot --viewport-size=1200,630 --wait-for-timeout=500 "file://$PWD/design/og/og.html" site/public/og.png
+uv run --no-project --with pillow python -c "from PIL import Image; Image.open('site/public/og.png').convert('RGB').quantize(256).save('site/public/og.png', optimize=True)"
 ```
 
 ## Pending
