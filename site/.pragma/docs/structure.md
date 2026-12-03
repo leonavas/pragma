@@ -5,6 +5,8 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 ```
 <app>/
   AGENTS.md  CLAUDE.md
+  .claude/skills/pragma    link to .pragma/docs/ (created by pragma; ignored by git)
+  .agents/skills/pragma    link to .pragma/docs/ (created by pragma; ignored by git)
   pragma.json              { "name": "app", "lang": "en", "webmcp": true }
   package.json             optional: npm packages in dependencies (packages.md)
   routes/
@@ -27,7 +29,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
     theme.css              tokens and global custom classes
   utils/                   pure functions
   public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS url(/…) or a static <img>/<source>/<video> names also get a hashed /assets/ copy
-  .pragma/                 framework (runtime, docs, base.css, version); do not edit
+  .pragma/                 framework (runtime, docs and the pragma skill SKILL.md, base.css, version); do not edit
 ```
 
 ## `pragma.json`
