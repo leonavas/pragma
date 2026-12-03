@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-11-21T15:58:53.038Z",
         "reason": "agent triage: false positives, static scan does not resolve clamp() padding, padding on the child .wrap, or the 1px-gap hairline grid; rendered spacing checked in screenshots"
+      },
+      {
+        "rule": "oversized-h1",
+        "value": "*",
+        "files": [
+          "design/og/og.html"
+        ],
+        "createdAt": "2026-12-03T22:01:13.153Z",
+        "reason": "user confirmed: chose the original 80px slogan layout (version 1) for the 1200x630 OG card"
       }
     ]
   }
