@@ -1,3 +1,18 @@
+<script>
+  let sections = [
+    { id: 'install', title: 'Install' },
+    { id: 'create', title: 'Create an app' },
+    { id: 'first-component', title: 'Your first component' },
+    { id: 'structure', title: 'Project structure' },
+    { id: 'develop', title: 'Develop' },
+    { id: 'check', title: 'Check' },
+    { id: 'performance', title: 'Performance' },
+    { id: 'build', title: 'Build' },
+    { id: 'deploy', title: 'Serve and deploy' },
+    { id: 'internals', title: 'Under the hood' },
+  ]
+</script>
+
 <title>Guide · pragma</title>
 <meta name="description" content="From an empty folder to a deployed pragma app: install the CLI, create, develop, check, build and serve.">
 <link rel="canonical" href="https://pragma.leonavas.com/guide">
@@ -12,18 +27,7 @@
   </header>
 
   <div class="lg:grid lg:grid-cols-12 lg:gap-12">
-    <c-page-contents class="lg:col-span-3">
-      <li><a href="#install">Install</a></li>
-      <li><a href="#create">Create an app</a></li>
-      <li><a href="#first-component">Your first component</a></li>
-      <li><a href="#structure">Project structure</a></li>
-      <li><a href="#develop">Develop</a></li>
-      <li><a href="#check">Check</a></li>
-      <li><a href="#performance">Performance</a></li>
-      <li><a href="#build">Build</a></li>
-      <li><a href="#deploy">Serve and deploy</a></li>
-      <li><a href="#internals">Under the hood</a></li>
-    </c-page-contents>
+    <c-page-contents class="lg:col-span-3" :items="$sections"></c-page-contents>
 
     <div class="min-w-0 max-w-3xl lg:col-span-9">
       <section class="doc-section" aria-labelledby="install">
