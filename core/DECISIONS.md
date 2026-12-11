@@ -708,6 +708,14 @@ entries hold only the what and the why.
   upload to R2 at deploy, a required `poster` or `width`/`height` on `<video>`. *Why:* the landing
   video cost one Lighthouse point (route entry 2.9 → 7.4 kB, a lazy poster blocked by the rule);
   a council of five agents agreed on these fixes and against the rest.
+- **[firm]** (2026-12-11) `pragma build` prints the size of the fonts each page preloads (`Fonts`) and,
+  over 100 kB, a warning that tells the agent not to touch the font and to ask the user. Build only,
+  never `check`: `--strict` would lock the deploy of an app whose user wants the font (escalei, 167 kB).
+  *Why:* the framework adds the preload and showed no size; the slick landing shipped 226 kB of fonts
+  and got 96 in Lighthouse. Council of six, 5×1. Rejected in the same vote: a `check` for large images,
+  an R2 `Range` helper, generated image variants and `srcset`, automatic `fetchpriority`, font
+  subsetting at build, a `check` for layout reads in `mount`, a `check` for `aria-label` against the
+  visible text. *Why:* bloat, or warnings on correct code that agents then "fix".
 
 ## npm dependencies
 

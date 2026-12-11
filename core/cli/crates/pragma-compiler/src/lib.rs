@@ -55,6 +55,7 @@ pub struct PageReport {
     pub js_brotli_bytes: u64,
     pub css_gzip_bytes: u64,
     pub critical_css_gzip_bytes: u64,
+    pub fonts: Vec<(String, u64)>,
     pub pulls: Vec<Pull>,
     pub chunks: Vec<ChunkReport>,
 }
@@ -232,6 +233,12 @@ impl PublicAssets {
             self.hashed.insert(rel.clone(), copy);
         }
         self.hashed[&rel].as_ref().map(|u| format!("{u}{suffix}"))
+    }
+
+    fn size(&self, url: &str) -> Option<u64> {
+        let (path, _) = split_query(url);
+        let source = self.hashed.iter().find(|(_, copy)| copy.as_deref() == Some(path)).map(|(rel, _)| self.dir.join(rel));
+        fs::metadata(source.or_else(|| self.file(url))?).ok().map(|m| m.len())
     }
 }
 
@@ -1416,6 +1423,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
                 js_brotli_bytes: first.br,
                 css_gzip_bytes: total_css_gz,
                 critical_css_gzip_bytes: blocking_gz,
+                fonts: fonts.iter().filter_map(|url| Some((url.clone(), public_assets.size(url)?))).collect(),
                 pulls: std::mem::take(&mut pulls[i]),
                 chunks,
             });

@@ -551,7 +551,8 @@ dist/
 - The build prints, per page, the first-load JS (entry + its modulepreload list) as raw, gzip and
   brotli (`JS raw`, `JS gzip`, `JS br`; `0` for a static route) and the CSS gzip size (`CSS gzip`:
   shared + complete route). For split CSS, it also gives the first-paint gzip size. It marks a page whose first-paint CSS is over 14 kB as a render-blocking
-  stylesheet. Information only: no size limits, no size errors or warnings.
+  stylesheet. `Fonts` is the size of the font files the page preloads; over 100 kB the build prints a
+  warning that tells the agent to ask the user. Sizes never fail a build or a `check`.
 - Server WebAssembly: a `.wasm` imported by the server graph (project file, or a package export
   that resolves to `.wasm`, its specifier rewritten to the copy) is copied to `dist/server/`
   (`node_modules/x` → `npm/x`); `wrangler.jsonc` gets `rules: [{ type: "CompiledWasm", globs:

@@ -89,6 +89,7 @@ pub fn diagnostics_json(root: &Path, diagnostics: &[Diagnostic]) -> String {
 }
 
 const INLINE_CSS_MAX: u64 = 14 * 1024;
+const PRELOADED_FONTS_MAX: u64 = 100 * 1024;
 
 fn kb(bytes: u64) -> String {
     format!("{:.1} KB", bytes as f64 / 1024.0)
@@ -96,7 +97,7 @@ fn kb(bytes: u64) -> String {
 
 pub fn print_summary(report: &BuildReport) {
     let width = report.pages.iter().map(|p| p.pattern.chars().count()).max().unwrap_or(0).max(6);
-    println!("{:width$}  {:>8}  {:>8}  {:>8}  {:>8}", "page", "JS raw", "JS gzip", "JS br", "CSS gzip");
+    println!("{:width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}", "page", "JS raw", "JS gzip", "JS br", "CSS gzip", "Fonts");
     for page in &report.pages {
         let blocking = if page.critical_css_gzip_bytes != page.css_gzip_bytes {
             let delivery = if page.critical_css_gzip_bytes > INLINE_CSS_MAX { "render-blocking stylesheet" } else { "inline" };
@@ -107,16 +108,47 @@ pub fn print_summary(report: &BuildReport) {
             String::new()
         };
         println!(
-            "{:width$}  {:>8}  {:>8}  {:>8}  {:>8}{blocking}",
+            "{:width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}{blocking}",
             page.pattern,
             kb(page.js_raw_bytes),
             kb(page.js_gzip_bytes),
             kb(page.js_brotli_bytes),
-            kb(page.css_gzip_bytes)
+            kb(page.css_gzip_bytes),
+            kb(font_bytes(&page.fonts))
         );
     }
     let server = if report.has_server { ", with server" } else { "" };
     println!("{} page(s){server}", report.pages.len());
+    for warning in font_warnings(report) {
+        eprintln!("{} {warning}", err().yellow("warning"));
+    }
+}
+
+fn font_bytes(fonts: &[(String, u64)]) -> u64 {
+    fonts.iter().map(|(_, bytes)| bytes).sum()
+}
+
+fn font_warnings(report: &BuildReport) -> Vec<String> {
+    let mut heavy: Vec<(&[(String, u64)], Vec<&str>)> = Vec::new();
+    for page in report.pages.iter().filter(|p| font_bytes(&p.fonts) > PRELOADED_FONTS_MAX) {
+        match heavy.iter_mut().find(|(fonts, _)| *fonts == page.fonts.as_slice()) {
+            Some((_, routes)) => routes.push(page.pattern.as_str()),
+            None => heavy.push((page.fonts.as_slice(), vec![page.pattern.as_str()])),
+        }
+    }
+    heavy
+        .into_iter()
+        .map(|(fonts, routes)| {
+            let files: Vec<String> = fonts.iter().map(|(url, bytes)| format!("{url} {}", kb(*bytes))).collect();
+            format!(
+                "{} of preloaded fonts, more than {}, delay the first paint\n  pages: {}\n  files: {}\n  Do not remove, replace or subset a font on your own. Show this to the user and let them decide: keep the fonts, use fewer weights, or subset the files.",
+                kb(font_bytes(fonts)),
+                kb(PRELOADED_FONTS_MAX),
+                routes.join(", "),
+                files.join(", ")
+            )
+        })
+        .collect()
 }
 
 pub fn explain(report: &BuildReport, route: Option<&str>) -> Result<String, String> {
