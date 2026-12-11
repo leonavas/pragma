@@ -51,20 +51,17 @@ export const actions = {
 </script>
 ```
 
-`data` is reactive: assigning `data.product.likes` updates the page.
-
-`call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it; otherwise `pragma check` reports `js/unknown-action` at the call.
+- `data` is reactive: assigning `data.product.likes` updates the page.
+- `call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it (`js/unknown-action`).
 
 ## Action requests: same origin, JSON only
 
 `POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
 
-- `Sec-Fetch-Site: cross-site` or `same-site` → 403. `same-origin` and `none` pass.
-- Without `Sec-Fetch-Site`, an `Origin` whose host is not the request host → 403.
-- Without both headers (curl, scripts, agents) the request passes. Authenticate those in middleware or in the action.
-- `Content-Type` other than `application/json` → 415. `call` and `stream` send it; a raw client must send it too: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
-- Both checks run before middleware. Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
-- Behind a proxy, keep the original `Host` header (for example nginx `proxy_set_header Host $host;`). Browsers without `Sec-Fetch-Site` fall back to the `Origin` check, which compares with that host.
+- 403: `Sec-Fetch-Site` is `cross-site` or `same-site` (`same-origin` and `none` pass). Without that header: an `Origin` whose host is not the request host, so a proxy must keep `Host` (nginx `proxy_set_header Host $host;`).
+- 415: `Content-Type` is not `application/json`. A raw client must send it: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- A request without both headers (curl, scripts, agents) passes. Authenticate it in middleware or in the action.
+- Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
 
 ## Server context
 
@@ -79,10 +76,10 @@ export const actions = {
 | `log` | Server logger (`logs.md`). |
 | `cookies` | `get(name)`, `getAll()`, `set(name, value, options)`, `delete(name, options)`. |
 | `locals` | Object for the request. Middleware fills it (`locals.user`); `load` and actions read it. |
-| `setHeaders({ name: value })` | Adds headers to the response. Use `cookies.set` for cookies. |
+| `setHeaders({ name: value })` | Adds response headers. Use `cookies.set` for cookies. |
 | `waitUntil(promise)` | Work after the response (email, audit). Workers: `ctx.waitUntil`. Node: runs in the background and logs a rejection. |
 
-`cookies.set` defaults: `path: '/'`, `httpOnly: true`, `sameSite: 'lax'`, `secure: true` (not on plain `http://localhost`). Options: `maxAge` (seconds), `expires`, `path`, `domain`, `httpOnly`, `secure`, `sameSite`, `partitioned`. `__Host-` names always get `Secure` and `Path=/` and reject `domain`. Cookies and headers apply to the response that goes out, also a `Response` you return.
+`cookies.set` defaults: `path: '/'`, `httpOnly: true`, `sameSite: 'lax'`, `secure: true` (not on plain `http://localhost`). Options: `maxAge` (seconds), `expires`, `path`, `domain`, `httpOnly`, `secure`, `sameSite`, `partitioned`. `__Host-` names always get `Secure` and `Path=/` and reject `domain`. Cookies and headers also apply to a `Response` you return.
 
 ## Redirects and errors
 
@@ -109,7 +106,7 @@ export async function load({ locals, params }) {
 
 ## Middleware
 
-`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, and `/_otel`. It does not run for an action request refused with 403 or 415.
+`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, `/_otel`, and an action request refused with 403 or 415.
 
 ```js
 import { redirect } from 'pragma/server'
@@ -126,7 +123,7 @@ export async function handle({ url, cookies, locals, env, next }) {
 
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
 - Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
-- A redirect also works for client navigation: the router goes to the final URL, so the address bar shows `/login`.
+- A redirect also works for client navigation: the address bar shows `/login`.
 
 ## Endpoints
 
@@ -146,11 +143,11 @@ export async function GET({ params, files, request }) {
     'etag': file.httpEtag
   })
   if (ranged && file.range) {
-    const suffix = typeof file.range.suffix === 'number'
-    const offset = suffix ? file.size - file.range.suffix : (file.range.offset ?? 0)
-    const length = suffix ? file.range.suffix : (file.range.length ?? file.size - offset)
-    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${file.size}`)
-    headers.set('content-length', String(length))
+    const { suffix, offset, length } = file.range
+    const start = typeof suffix === 'number' ? Math.max(0, file.size - suffix) : (offset ?? 0)
+    const count = length ?? file.size - start
+    headers.set('content-range', `bytes ${start}-${start + count - 1}/${file.size}`)
+    headers.set('content-length', String(count))
     return new Response(file.body, { status: 206, headers })
   }
   headers.set('content-length', String(file.size))
@@ -158,25 +155,11 @@ export async function GET({ params, files, request }) {
 }
 ```
 
-- A video or audio file needs this endpoint on Workers: Safari plays media only with `206` answers, and Workers static assets ignore `Range`. Each range form matters: `bytes=0-`, `bytes=100-199` and the suffix `bytes=-500`.
-
+- A video or audio file needs this endpoint on Workers: Safari plays media only with `206` answers, and Workers static assets ignore `Range`. Each range form matters: `bytes=0-`, `bytes=100-199`, and the suffix `bytes=-500`.
 - Export only uppercase method handlers. `HEAD` uses `GET` without a body. Other methods get 405 with `Allow`.
 - Every handler returns a `Response`: binary bodies, `206` ranges, `ReadableStream` streams, redirects.
-- WebSocket: return `new Response(null, { status: 101, webSocket: client })` from `GET`. This works only on Workers (`wrangler dev`, deploy), not on Node (`pragma dev`, `pragma serve`).
-- Do not use endpoints for page data or writes from your pages. Use `load` and actions. `Response.json(...)` in an endpoint gives the warning `app/endpoint-json`.
-
-## Streaming from an action
-
-An action can return a `Response`. Its body and headers reach the client untouched, so a `ReadableStream` (for example NDJSON lines) streams chunk by chunk:
-
-```js
-export const actions = {
-  async ask({ input, env }) {
-    const lines = await startAnswer(env, input.question)
-    return new Response(lines, { headers: { 'content-type': 'application/x-ndjson' } })
-  },
-}
-```
+- WebSocket: return `new Response(null, { status: 101, webSocket: client })` from `GET`. Only on Workers (`wrangler dev`, deploy), not on Node (`pragma dev`, `pragma serve`).
+- Do not create `/api/...` routes or endpoints for page data or writes from your pages: use `load` and actions. `Response.json(...)` gives the warning `app/endpoint-json`.
 
 ## Errors and redirects in the page
 
@@ -189,7 +172,7 @@ export const actions = {
 
 `ActionError` is an `Error` with `status` (HTTP status) and `body` (the error body the server sent, or its text). `message` is `body.message` when present.
 
-When that reload is refused (one per new build), `call` and `stream` throw `StaleError` (`code: 'stale'`) and the update notice shows. Treat it as "the app was updated", not as "no connection" (`deploys.md`).
+When that reload is refused (one per new build), `call` and `stream` throw `StaleError` (`code: 'stale'`) and the update notice shows: "the app was updated", not "no connection" (`deploys.md`).
 
 ```js
 async function book(day) {
@@ -202,12 +185,23 @@ async function book(day) {
 }
 ```
 
-- A redirect navigates before `call` resolves: do not read the result after a redirecting action.
+- Do not read the result after a redirecting action: the navigation comes first.
 - Show `page.error.message`; branch on `page.error.status` (`<if $notFound>` with `const notFound = () => page.error?.status === 404`).
 
-## Reading a stream (NDJSON)
+## Streaming (NDJSON)
 
-An action that returns a `Response` with `content-type: application/x-ndjson` streams one JSON value per line. Read it with `stream`:
+An action can return a `Response`. Its body and headers reach the client untouched, so a `ReadableStream` streams chunk by chunk:
+
+```js
+export const actions = {
+  async chat({ input, env }) {
+    const lines = await startAnswer(env, input.text)
+    return new Response(lines, { headers: { 'content-type': 'application/x-ndjson' } })
+  },
+}
+```
+
+With `application/x-ndjson` (one JSON value per line), read it with `stream`:
 
 ```js
 import { stream } from 'pragma'
@@ -233,7 +227,7 @@ async function send(text) {
 const stop = () => controller?.abort()
 ```
 
-- Each line arrives as soon as the server writes it; `stream` handles lines split across chunks.
+- Each line arrives as the server writes it; `stream` joins lines split across chunks.
 - Read the item back from state (`messages.at(-1)`) before writing to it: the object you pushed is not reactive.
 - `controller.abort()` stops the request and throws `AbortError` in the loop. `break` also stops it.
 - A JSON response (not NDJSON) yields its value once, or navigates if it is a redirect.
@@ -261,39 +255,23 @@ const stop = () => controller?.abort()
 
 Keep titles, back links, and filters outside `<if page.loading>`. Match the skeleton shape to the final content.
 
-## Prebuilt HTML
+## Prebuilt HTML and SSR
 
-Without `ssr`, `pragma build` still runs each page and component script once, without a request, so initial `let`s, props, derived values, and the `<if>`/`<for>` blocks they decide are in the prebuilt HTML (layout included). The first paint then shows the same thing as after boot. What depends on the request stays to the browser and fills at boot:
+Page and component scripts run once outside the browser, so the first HTML already has their initial `let`s, props, derived values, and the `<if>`/`<for>` blocks they decide (layout included):
 
-| At build, in a page or component script | Build behavior |
-|---|---|
-| Top-level `let`, props, derived functions, slot content | Rendered into the prebuilt HTML |
-| `data`, `layout`, `params`, `query`, `page`, and the bindings that read them | Left to the browser |
-| `shared`, `call`, `stream`, `navigate`, `open`, `close`, `confirm` | Script left to the browser |
-| `Date`, `Math.random()`, `toLocaleString()`, `localeCompare()` | Script left to the browser (the value changes per visit and per locale) |
-| Top-level `window`, `document`, `localStorage` | Script left to the browser |
-| Imports of npm packages | Run at build (the client bundle of the package); a package that throws (DOM, `window`) leaves the script to the browser |
-| Imports of `.pragma/` | Script left to the browser |
-| `mount(el)`, events | Browser only |
+- **Default (no `ssr`)**: at `pragma build`, without a request. The first paint is the same as after boot; the browser renders the skeleton and what depends on `data`.
+- **`ssr = true`**: on the server, once per request. Use it when crawlers, link previews, or data-bound `<head>`/JSON-LD tags need server data (`routes.md`).
 
-A script left to the browser fills its `$x` bindings at boot; the rest of the page stays prebuilt. To get a value into the first paint, keep it in a top-level `let` or a prop, not in a value the build cannot know.
+| In a page or component script | At build | With `ssr` |
+|---|---|---|
+| Top-level `let`, props, derived functions, slot content | Rendered | Rendered |
+| `data`, `layout`, `params`, `query`, `page`, and the bindings that read them | Left to the browser | Rendered, read-only |
+| `shared`, `call`, `stream`, `navigate`, `open`, `close`, `confirm`; top-level `window`, `document`, `localStorage`; imports of `.pragma/`; a prop passed from a store | Script deferred | Script deferred |
+| `Date`, `Math.random()`, `toLocaleString()`, `localeCompare()` | Script deferred (the value changes per visit and locale) | Runs on the server |
+| Imports of npm packages | Run; deferred if the package throws (DOM, `window`) | Run; deferred if the package throws |
+| `mount(el)`, events | Browser only | Browser only |
 
-## SSR behavior
-
-With `ssr = true`, page and component scripts run once per request on the server so initial `let`s, props, and derived values appear in the first HTML. Keep browser-only code in `mount(el)` and actions.
-
-| With `ssr`, in a page or component script | Server behavior |
-|---|---|
-| Top-level `let`, props, derived functions, slot content | Rendered into the first HTML |
-| `data`, `params`, `query`, `page` | Read-only |
-| `shared`, `call`, `stream`, `navigate`, `open`, `close`, `confirm` | Throws; script deferred to browser |
-| Top-level `window`, `document`, `localStorage` | Throws; script deferred to browser |
-| Imports of npm packages | Run on the server; a package that throws on import or while the script runs defers the script to browser |
-| Imports of `.pragma/` | Skipped; script deferred to browser |
-| Prop passed from a store | Deferred to browser |
-| `mount(el)`, events | Browser only |
-
-When a script is deferred to the browser, its `$x` bindings fill at boot while the rest of the page renders on the server.
+A deferred script runs only in the browser: its `$x` bindings fill at boot and the rest of the page stays rendered. To get a value into the first paint, keep it in a top-level `let` or a prop. Keep browser-only code in `mount(el)` and actions.
 
 An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (no script, `@event`, `:model`, store or overlay, layout included) ships no JS (`performance.md`). The server renders all of it, `page.error` included. A path that is not in `data` is a server error on that route, so return every key the page reads (`{ article: null }`).
 
@@ -303,7 +281,5 @@ An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (n
 - Put every write and every secret-using operation in a server action. Update `data` or a `let` after the call.
 - Read `data` inside functions only (`js/top-level-data`). Without `ssr`, `data` is undefined until `load` finishes.
 - Load data from `fetch` with secrets from `env`, a database via `env`, or `import products from './_products.json' with { type: 'json' }`.
-- Default mode is no SSR: prebuilt HTML holds static content and what the scripts' initial state decides ("Prebuilt HTML"), and the runtime renders the skeleton and what depends on `data`.
-- Enable `ssr = true` when crawlers, link previews, or data-bound `<head>`/JSON-LD tags need server data (`routes.md`).
-- Do not fetch data in `mount` or client actions. Do not create `/api/...` routes or endpoints for page data. Do not return secrets from `load`. `env` exists only on the server.
+- Do not fetch data in `mount` or client actions. Do not return secrets from `load`. `env` exists only on the server.
 - Put auth checks in `routes/_middleware.server.js` and keep the user in `locals`. Store sessions in `__Host-` cookies.
