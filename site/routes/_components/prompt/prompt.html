@@ -3,15 +3,22 @@
 
   const promptText = 'Read https://pragma.leonavas.com/llms-full.txt and create a pragma app that [describe your app]. Install pragma if missing, or validate the version with pragma -V and .pragma/version and run pragma self-update and pragma upgrade if outdated. Follow the AGENTS.md that pragma new writes into the app, and finish with pragma check --strict at zero errors and zero warnings.'
   const resetDelayMs = 1800
-  const buttonLabels = { idle: 'Copy the prompt', copied: 'Copied', failed: 'Copy failed' }
+  const buttonLabels = { idle: 'Copy prompt', copied: 'Copied', failed: 'Copy failed' }
   const announcements = { idle: '', copied: 'Prompt copied to the clipboard.', failed: 'Copy failed. Select the prompt and copy it by hand.' }
 
+  let expanded = false
   let copyStatus = 'idle'
   let resetTimer = 0
 
+  const previewLabel = () => expanded ? 'Hide prompt' : 'View prompt'
+  const expandedText = () => expanded ? 'true' : 'false'
   const copied = () => copyStatus === 'copied'
   const buttonLabel = () => buttonLabels[copyStatus]
   const announcement = () => announcements[copyStatus]
+
+  function togglePreview() {
+    expanded = !expanded
+  }
 
   async function copyPrompt() {
     clearTimeout(resetTimer)
@@ -20,6 +27,7 @@
       copyStatus = 'copied'
     } catch (failure) {
       log.warn('prompt copy failed', { 'exception.message': failure.message })
+      expanded = true
       copyStatus = 'failed'
     }
     resetTimer = setTimeout(() => { copyStatus = 'idle' }, resetDelayMs)
@@ -30,10 +38,8 @@
   }
 </script>
 
-<div class="prompt">
-  <p class="prompt-text" tabindex="0" aria-label="Prompt for a coding agent">Read https://pragma.leonavas.com/llms-full.txt and create a pragma app that <mark class="prompt-slot">[describe your app]</mark>. Install pragma if missing, or validate the version with <code>pragma -V</code> and <code>.pragma/version</code> and run <code>pragma self-update</code> and <code>pragma upgrade</code> if outdated. Follow the <code>AGENTS.md</code> that <code>pragma new</code> writes into the app, and finish with <code>pragma check --strict</code> at zero errors and zero warnings.</p>
+<div>
   <div class="prompt-actions">
-    <p class="prompt-hint">Replace the brackets with what you want to build.</p>
     <button type="button" class="btn btn-primary prompt-copy" @click="copyPrompt">
       <if $copied>
         <svg class="prompt-check size-4" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path></svg>
@@ -43,51 +49,50 @@
       </else>
       <span>{$buttonLabel}</span>
     </button>
+    <a href="#install" class="btn">
+      <svg class="size-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5L6.5 8 2 12.5M8 12.5h6"></path></svg>
+      Install CLI
+    </a>
+  </div>
+  <button type="button" class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted hover:text-ink" aria-controls="prompt-preview" :aria-expanded="$expandedText" @click="togglePreview">
+    {$previewLabel}
+    <svg class="size-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"></path></svg>
+  </button>
+  <div id="prompt-preview" :show="$expanded" class="rounded-xl border border-line-strong bg-surface p-5">
+    <p class="prompt-text" tabindex="0" aria-label="Prompt for a coding agent">Read https://pragma.leonavas.com/llms-full.txt and create a pragma app that <mark class="prompt-slot">[describe your app]</mark>. Install pragma if missing, or validate the version with <code>pragma -V</code> and <code>.pragma/version</code> and run <code>pragma self-update</code> and <code>pragma upgrade</code> if outdated. Follow the <code>AGENTS.md</code> that <code>pragma new</code> writes into the app, and finish with <code>pragma check --strict</code> at zero errors and zero warnings.</p>
+    <p class="mt-3 text-sm text-muted">Replace the brackets with what you want to build.</p>
   </div>
   <p class="sr-only" role="status">{$announcement}</p>
 </div>
 
 <style>
-  .prompt {
-    display: grid;
-    overflow: hidden;
-    border: 1px solid var(--color-line-strong);
-    border-radius: var(--radius-2xl);
-    background: var(--color-surface);
-    box-shadow: var(--shadow-lg);
-    text-align: left;
-  }
-  .prompt-text {
-    padding: 1.5rem 1.5rem 1.25rem;
-    color: var(--color-ink);
-    font-size: 1.0625rem;
-    line-height: 1.65;
-    overflow-wrap: anywhere;
-  }
-  .prompt-text:focus-visible { outline-offset: -2px; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; }
-  .prompt-text code { color: var(--color-ink); font-size: 0.875em; white-space: nowrap; }
+  .prompt-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.5rem; }
+  .prompt-actions > .btn { height: 3rem; font-size: 1rem; padding-inline: 1.375rem; }
+  .prompt-copy { min-width: 11.5rem; }
+  .prompt-text { line-height: 1.65; overflow-wrap: anywhere; }
   .prompt-slot {
     padding: 0.05em 0.3em;
     border-radius: var(--radius-sm);
     background: var(--color-accent);
     color: var(--color-accent-ink);
   }
-  .prompt-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1.5rem;
-    padding: 1rem 1.5rem;
-    border-top: 1px solid var(--color-line);
-    background: var(--color-sunken);
+  [aria-expanded="true"] svg { transform: rotate(180deg); }
+  @media (min-width: 90rem) {
+    .prompt-actions > .btn {
+      font-size: clamp(1rem, 1vw, 1.1875rem);
+      height: 3em;
+      padding-inline: 1.375em;
+    }
+    .prompt-copy { min-width: 11.5em; }
+    .prompt-actions svg { width: 1em; height: 1em; }
+    [aria-expanded] { font-size: clamp(0.875rem, 0.9vw, 1rem); }
   }
-  .prompt-hint { color: var(--color-muted); font-size: 0.875rem; }
-  .prompt-copy { min-width: 11rem; }
-  @media (max-width: 39.99rem) {
-    .prompt-text { padding: 1.25rem 1.25rem 1rem; font-size: 1rem; }
-    .prompt-actions { padding: 1rem 1.25rem; }
-    .prompt-copy { width: 100%; }
+  @media (max-width: 49.99rem) {
+    .prompt-actions > .btn { padding-inline: 1rem; font-size: 0.9375rem; }
+    .prompt-copy { min-width: 10rem; }
+  }
+  @media (max-width: 21.99rem) {
+    .prompt-actions > .btn { flex: 1 0 100%; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .prompt-check { stroke-dasharray: 16; animation: prompt-check 0.32s var(--ease-out) both; }

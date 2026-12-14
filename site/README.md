@@ -18,17 +18,17 @@ pragma build && pragma serve  # production build; run from this folder (see "Sou
 ```
 routes/
   _layout.html                 header, footer and the site-wide <head> defaults (SEO/OGP)
-  index.html                   landing: <p-audience>, <p-hero>, speed, install, callout, why, showcase, principles, sections
+  index.html                   landing: hero, audience, video, speed, showcase, install, why, principles, examples, callout
   agents.html                  /agents: the prompt, install, files for agents, the WebMCP tools
-  _components/hero|principles|prompt/   landing-only pieces (<p-...>); prompt is the hero box with the agent prompt and its Copy button (same text as /agents)
-  _components/explainer/       <p-explainer>: the explainer video right after the hero. Ported from site-sheltie's ScrollHero:
+  _components/hero|prompt/   landing hero with the Pipe illustration, Copy prompt button and expandable preview (same prompt as /agents)
+  _components/explainer/       <p-explainer>: the explainer video after the audience switch. Ported from site-sheltie's ScrollHero:
                                the card under its copy plays a silent preview; a little scroll snaps it to fullscreen;
                                "Watch with sound" plays the full video in place. Reduced motion or a short screen: no snap.
                                The scroll engine lives in utils/explainer-scroll.js and loads with import() on the
                                first scroll or when the stage shows, so the route's first-load JS stays small.
   video/[file].server.js       serves the explainer videos from R2 (bucket `pragma-media`, key `explainer/<file>`, binding
                                FILES in the root wrangler.jsonc) with Range (206), so Safari plays them. Poster: public/explainer/ (640, 960, 1280 and 1920 px, srcset).
-  _components/audience/        Human / Agent switch (real links) + the "agents: read /llms-full.txt" note
+  _components/audience/        Human / Agent switch (real links) and links to agent docs
   _components/docs-tool/       WebMCP tool get_pragma_docs (fetches public/docs/<topic>.md)
   _components/setup-tool/      WebMCP tool get_setup_instructions (commands + prompt for an app description)
   guide.html                   "how to use": install to deploy, real CLI output in <c-terminal>

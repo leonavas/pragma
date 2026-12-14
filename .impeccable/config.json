@@ -29,6 +29,12 @@
         ],
         "createdAt": "2026-12-03T22:01:13.153Z",
         "reason": "user confirmed: chose the original 80px slogan layout (version 1) for the 1200x630 OG card"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-14T16:25:42.460Z",
+        "reason": "Codex manteve a tipografia existente do Pragma no ajuste responsivo. site/lib/theme.css define Inter como fonte principal e site/public/fonts/inter.woff2 já a fornece localmente."
       }
     ]
   }

@@ -56,7 +56,9 @@
     --switcher-height: 3rem;
     --gutter: 1.25rem;
   }
-  [data-theme="dark"] {
+  [data-theme="dark"],
+  body:has(.home-intro) > header,
+  .home-intro {
     color-scheme: dark;
     --color-ground: oklch(0.158 0.006 255);
     --color-sunken: oklch(0.132 0.006 255);
@@ -147,7 +149,7 @@
 @layer components {
   .wrap {
     width: 100%;
-    max-width: 76rem;
+    max-width: var(--wrap-width, 76rem);
     margin-inline: auto;
     padding-inline: var(--gutter);
   }
@@ -155,6 +157,24 @@
   .skip-link { position: fixed; top: -3rem; left: var(--gutter); z-index: 50; }
   .skip-link:focus { top: 0.625rem; }
 
+  html:has(.home-intro) { --header-height: 4rem; }
+  @media (min-width: 48rem) {
+    html:has(.home-intro) { --header-height: clamp(4.5rem, 4.5vw, 5.25rem); }
+  }
+  body:has(.home-intro) > header,
+  .home-intro {
+    --wrap-width: clamp(76rem, 84vw, 124rem);
+    --home-nav-size: clamp(0.875rem, 1vw, 1.0625rem);
+  }
+  body > header nav {
+    height: var(--header-height);
+    font-size: var(--home-nav-size, 0.875rem);
+  }
+  body > header nav > a svg:first-child { width: 2.25em; height: 2.25em; }
+  body > header nav > a svg + svg { width: 6em; height: auto; }
+  @media (max-width: 21.99rem) {
+    body > header nav > a svg + svg { display: none; }
+  }
   .site-link {
     display: inline-flex;
     align-items: center;
@@ -164,6 +184,14 @@
     color: var(--color-muted);
     text-decoration: none;
   }
+  .site-link.github-link {
+    height: 2.5rem;
+    padding-inline: 0.875rem;
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-lg);
+    color: var(--color-ink);
+  }
+  .github-link:hover { background: var(--color-raised); }
   .site-link:hover { color: var(--color-ink); }
   .site-link:focus-visible { outline-offset: -2px; }
   .site-link[aria-current="page"],

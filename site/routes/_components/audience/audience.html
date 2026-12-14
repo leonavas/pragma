@@ -9,7 +9,7 @@
 
 <style>
   .audience-bar {
-    border-bottom: 1px solid var(--color-line);
+    border-block: 1px solid var(--color-line);
     background: var(--color-sunken);
   }
   .audience-row {
@@ -17,8 +17,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem 1.5rem;
-    padding-block: 0.75rem;
-    font-size: 0.875rem;
+    padding-block: 1rem;
+    font-size: var(--home-nav-size, 0.875rem);
   }
   .audience-switch {
     display: inline-flex;
@@ -30,7 +30,8 @@
   .audience-switch > :global(a) {
     display: inline-flex;
     align-items: center;
-    min-height: 2.25rem;
+    gap: 0.5rem;
+    min-height: 2.5rem;
     padding: 0 0.875rem;
     color: var(--color-muted);
     font-weight: 500;
@@ -39,7 +40,7 @@
   .audience-switch > :global(a + a) { border-left: 1px solid var(--color-line-strong); }
   .audience-switch > :global(a:hover) { color: var(--color-ink); }
   .audience-switch > :global(a:focus-visible) { outline-offset: -2px; }
-  .audience-switch > :global(a[aria-current="page"]) { background: var(--color-accent); color: var(--color-accent-ink); }
+  .audience-switch > :global(a[aria-current="page"]) { background: var(--color-raised); color: var(--color-accent-text); }
   .audience-row > :global(p) {
     min-width: 0;
     color: var(--color-faint);
@@ -47,4 +48,7 @@
   }
   .audience-row > :global(p a) { color: var(--color-ink); text-decoration-color: var(--color-line-strong); }
   .audience-row > :global(p a:hover) { text-decoration-color: var(--color-accent); }
+  @media (max-width: 39.99rem) {
+    .audience-row { justify-content: center; gap: 0.5rem; }
+  }
 </style>

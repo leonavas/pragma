@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 640" fill="none">
+  <defs>
+    <linearGradient id="lime" x1=".25" y1="0" x2=".6" y2="1">
+      <stop stop-color="#f2ffc3"/>
+      <stop offset=".3" stop-color="#cafa60"/>
+      <stop offset=".72" stop-color="#b4ef3e"/>
+      <stop offset="1" stop-color="#81bb21"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2=".15" y2="1">
+      <stop stop-color="#eaffab"/>
+      <stop offset=".38" stop-color="#7ba634"/>
+      <stop offset=".8" stop-color="#3a5817"/>
+      <stop offset="1" stop-color="#9ace43"/>
+    </linearGradient>
+    <linearGradient id="graphite">
+      <stop stop-color="#46543a"/>
+      <stop offset=".3" stop-color="#1e261b"/>
+      <stop offset="1" stop-color="#080d09"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#aaec3e" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#96ce36" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="fade">
+      <stop offset=".32" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="holes" width="3" height="3" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r=".55" fill="#264005" opacity=".42"/>
+    </pattern>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#acbd9c" opacity=".42"/>
+    </pattern>
+    <mask id="field"><ellipse cx="360" cy="320" rx="360" ry="320" fill="url(#fade)"/></mask>
+    <path id="cross" d="M-6 0H6M0-6V6" stroke="#c7dbb3"/>
+    <path id="pipe" d="M0 0H40V240H0ZM108 12L186 90 108 168 80 140 130 90 80 40Z" stroke-linejoin="round"/>
+    <g id="plate" transform="matrix(1.83 -.69 0 1.6 228 162)">
+      <use href="#pipe" fill="url(#graphite)" stroke="url(#edge)" stroke-width="1"/>
+    </g>
+    <g id="pair">
+      <use href="#plate" x="-6" y="-4"/>
+      <use href="#plate"/>
+    </g>
+    <g id="wire" transform="matrix(1.83 -.69 0 1.6 228 162)">
+      <use href="#pipe" stroke="#cbf58d" stroke-width=".55"/>
+    </g>
+  </defs>
+  <ellipse cx="354" cy="301" rx="322" ry="304" fill="url(#light)"/>
+  <g mask="url(#field)">
+    <path fill="url(#dots)" d="M0 0H720V640H0Z"/>
+    <g stroke="#a9c18b" stroke-width=".8" opacity=".37">
+      <path d="M0 248L720 -24M0 632L720 360M0 392L720 120M0 495L720 223M0 129L720 609M0 -7L720 473M0 271L720 751M0 -147L720 333M180 0V640M228 0V640M301 0V640M413 0V640M556 0V640"/>
+      <path stroke-dasharray="4 6" d="M0 194L720 -78M0 578L720 306M0 440L720 168M132 0V640M365 0V640M508 0V640M604 0V640M96 0L720 416M0 330L720 810"/>
+    </g>
+    <g opacity=".68">
+      <use href="#cross" x="132" y="198"/>
+      <use href="#cross" x="132" y="480"/>
+      <use href="#cross" x="228" y="145"/>
+      <use href="#cross" x="301" y="135"/>
+      <use href="#cross" x="413" y="476"/>
+      <use href="#cross" x="556" y="182"/>
+      <use href="#cross" x="556" y="364"/>
+      <use href="#cross" x="604" y="260"/>
+      <use href="#cross" x="365" y="101"/>
+    </g>
+    <use href="#wire" x="-96" y="-64" opacity=".35"/>
+    <use href="#wire" x="-84" y="-56" opacity=".16"/>
+    <path stroke="#b8ff48" stroke-width="1.2" d="M58 370L125 345V260L181 239M413 570V476L503 442V380L639 329M556 182V125L667 83"/>
+    <g fill="#ceff70">
+      <circle cx="125" cy="345" r="3"/>
+      <circle cx="413" cy="476" r="3"/>
+      <circle cx="503" cy="380" r="3"/>
+      <circle cx="556" cy="182" r="3"/>
+    </g>
+  </g>
+  <use href="#pair" x="-48" y="-32"/>
+  <use href="#pair" x="-36" y="-24"/>
+  <use href="#pair" x="-24" y="-16"/>
+  <use href="#pair" x="-12" y="-8"/>
+  <use href="#plate" x="-6" y="-4"/>
+  <g transform="matrix(1.83 -.69 0 1.6 228 162)">
+    <use href="#pipe" fill="url(#lime)" stroke="#e3ff9c" stroke-width="1.25"/>
+    <use href="#pipe" fill="url(#holes)"/>
+    <path d="M0 240V0H40M80 40L108 12 186 90M80 140L130 90" stroke="#f4ffd3" stroke-width="1.4"/>
+  </g>
+</svg>

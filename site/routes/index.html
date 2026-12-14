@@ -4,13 +4,25 @@
 <link rel="alternate" type="text/markdown" href="/index.md">
 <meta property="og:url" content="https://pragma.leonavas.com/">
 
-<p-audience>
-  <a href="/" aria-current="page">Human</a>
-  <a href="/agents">Agent</a>
-  <p slot="note">Agents: the full docs are one file at <a href="/llms-full.txt">/llms-full.txt</a> (index: <a href="/llms.txt">/llms.txt</a>). This page as markdown: <a href="/index.md">/index.md</a>.</p>
-</p-audience>
-
-<p-hero></p-hero>
+<div class="home-intro bg-ground text-ink">
+  <p-hero></p-hero>
+  <p-audience>
+    <a href="/" aria-current="page">
+      <svg class="size-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="6" r="3.25"></circle><path d="M3.5 17a6.5 5.5 0 0 1 13 0"></path></svg>
+      Human
+    </a>
+    <a href="/agents">
+      <svg class="size-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="14" height="11" rx="3"></rect><path d="M10 3v3M7 10.5v2M13 10.5v2M1 10v3M19 10v3"></path></svg>
+      Agent
+    </a>
+    <nav slot="note" aria-label="Agent docs" class="mx-auto flex flex-wrap items-center justify-center gap-x-5 text-faint sm:mr-0">
+      <span class="hidden md:block">Agent docs</span>
+      <a href="/llms-full.txt" aria-label="llms-full.txt, full docs">llms-full.txt</a>
+      <a href="/llms.txt" aria-label="llms.txt, docs index">llms.txt</a>
+      <a href="/index.md" aria-label="index.md, this page as Markdown">index.md</a>
+    </nav>
+  </p-audience>
+</div>
 
 <p-explainer>
   <h2 id="explainer-title" class="section-title">pragma in three minutes</h2>
@@ -29,6 +41,18 @@
   </div>
 </section>
 
+<section class="wrap" aria-labelledby="live-title">
+  <div class="block bordered">
+    <div class="head-row">
+      <h2 id="live-title" class="section-title">One file: markup, script and style</h2>
+      <p class="head-note">A component is one .html file. A top-level <code class="text-ink">let</code> is state, a function is an action, and <code class="text-ink">{path}</code> puts a value in the text. Add a task: the action changes <code class="text-ink">tasks</code> and the runtime updates the list. No hooks, no virtual DOM. The form is also a WebMCP tool: an agent in the browser can call <code class="text-ink">add_task</code>.</p>
+    </div>
+    <c-showcase :source="data.examples.tasks" caption="This is the whole component, read from disk when the page renders: the source you see is the source that runs.">
+      <p-task-list></p-task-list>
+    </c-showcase>
+  </div>
+</section>
+
 <section id="install" class="wrap" aria-labelledby="install-title">
   <div class="install">
     <div class="head-row">
@@ -39,7 +63,7 @@
       <li class="step">
         <div class="step-copy">
           <h3 class="step-name"><span class="step-number" aria-hidden="true">1</span>Install the CLI</h3>
-          <p>Linux and macOS: run the one-line installer. Windows: <a href="https://github.com/leonavas/pragma/releases/latest">download the binary from GitHub Releases</a>. Other platforms build from source with Cargo.</p>
+          <p>Linux and macOS: run the one-line installer. Windows: <a href="https://github.com/leonavas/pragma/releases/latest" target="_blank" rel="noopener">download the binary from GitHub Releases</a>. Other platforms build from source with Cargo.</p>
         </div>
         <c-terminal title="~" copy="curl -fsSL https://raw.githubusercontent.com/leonavas/pragma/main/install.sh | sh">
           <pre tabindex="0" aria-label="Commands that install pragma"><code><span class="term-cmd">curl -fsSL https://raw.githubusercontent.com/leonavas/pragma/main/install.sh | sh</span>
@@ -69,21 +93,14 @@ pragma 0.1.0</code></pre>
       </li>
     </ol>
     <div class="grid gap-3 sm:flex sm:flex-wrap">
-      <a href="https://github.com/leonavas/pragma/releases/latest" class="btn btn-primary">Download from GitHub</a>
+      <a href="https://github.com/leonavas/pragma/releases/latest" target="_blank" rel="noopener" class="btn btn-primary">Download from GitHub</a>
       <a href="/guide" class="btn">Start with the guide</a>
     </div>
   </div>
 </section>
 
-<section class="wrap" aria-labelledby="callout-title">
-  <div class="grid gap-8 rounded-2xl border border-line bg-sunken p-8 lg:grid-cols-3 lg:items-center lg:gap-16 lg:p-12">
-    <h2 id="callout-title" class="section-title lg:col-span-2">This framework is for agents. If you're still reading this instead of asking your agent to try it, it's not for you yet. <span class="text-accent-text">Come back in 6 months.</span></h2>
-    <a href="/agents" class="btn btn-primary w-fit">Hand it to your agent</a>
-  </div>
-</section>
-
 <section class="wrap" aria-labelledby="why-title">
-  <div class="block">
+  <div class="block bordered">
     <h2 id="why-title" class="section-title why-title">Nobody argues about frameworks anymore. The agent picks one.</h2>
     <div class="why">
       <div class="prose">
@@ -102,18 +119,6 @@ pragma 0.1.0</code></pre>
         </ul>
       </aside>
     </div>
-  </div>
-</section>
-
-<section class="wrap" aria-labelledby="live-title">
-  <div class="grid gap-8 border-t border-line py-16 lg:py-24">
-    <div class="max-w-2xl">
-      <h2 id="live-title" class="section-title">One file: markup, script and style</h2>
-      <p class="mt-4 text-muted">A component is one .html file. A top-level <code class="text-ink">let</code> is state, a function is an action, and <code class="text-ink">{path}</code> puts a value in the text. Add a task: the action changes <code class="text-ink">tasks</code> and the runtime updates the list. No hooks, no virtual DOM. The form is also a WebMCP tool: an agent in the browser can call <code class="text-ink">add_task</code>.</p>
-    </div>
-    <c-showcase :source="data.examples.tasks" caption="This is the whole component, read from disk when the page renders: the source you see is the source that runs.">
-      <p-task-list></p-task-list>
-    </c-showcase>
   </div>
 </section>
 
@@ -165,7 +170,7 @@ page      JS raw   JS gzip     JS br  CSS gzip
 </section>
 
 <section class="wrap" aria-labelledby="sections-title">
-  <div class="block bordered examples-block">
+  <div class="block bordered">
     <div class="head-row">
       <h2 id="sections-title" class="section-title">Every feature, running on this page's runtime</h2>
       <div class="head-note">
@@ -177,7 +182,29 @@ page      JS raw   JS gzip     JS br  CSS gzip
   </div>
 </section>
 
+<section class="wrap" aria-labelledby="callout-title">
+  <div class="grid gap-8 border-t border-line pt-16 lg:grid-cols-3 lg:items-center lg:gap-16 lg:pt-24">
+    <h2 id="callout-title" class="section-title lg:col-span-2">This framework is for agents. If you're still reading this instead of asking your agent to try it, it's not for you yet. <span class="text-accent-text">Come back in 6 months.</span></h2>
+    <a href="/agents" class="btn btn-primary w-fit lg:ml-auto">Hand it to your agent</a>
+  </div>
+</section>
+
 <style>
+  .section-title {
+    font-size: clamp(1.75rem, 3.35vw, 2.625rem);
+    line-height: 1.12;
+    letter-spacing: -0.035em;
+  }
+  .home-intro nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.93em;
+    text-decoration: none;
+    color: var(--color-muted);
+  }
+  .home-intro nav a:hover { color: var(--color-accent-text); }
   .head-row { display: grid; gap: 1rem; }
   .head-note { max-width: 60ch; color: var(--color-muted); line-height: 1.65; }
   .head-note code, .step-copy code, .answer-list code { padding: 0.1em 0.35em; border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-ink); font-size: 0.8em; }
@@ -185,10 +212,11 @@ page      JS raw   JS gzip     JS br  CSS gzip
   .install { display: grid; gap: 2.5rem; padding-block: 3.5rem; border-top: 1px solid var(--color-line); }
   .steps { display: grid; border-top: 1px solid var(--color-line); }
   .step { display: grid; gap: 1.25rem; padding-block: 1.75rem; border-bottom: 1px solid var(--color-line); }
+  .step pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .step-copy { display: grid; gap: 0.75rem; align-content: start; color: var(--color-muted); line-height: 1.65; }
   .step-copy a { color: var(--color-ink); text-decoration: underline; text-decoration-color: var(--color-muted); }
   .step-copy a:hover { text-decoration-color: var(--color-accent); }
-  .step-name { display: flex; align-items: baseline; gap: 0.75rem; color: var(--color-ink); font-size: 0.9375rem; font-weight: 500; }
+  .step-name { display: flex; align-items: baseline; gap: 0.75rem; color: var(--color-ink); font-size: 1.125rem; font-weight: 600; }
   .step-number { color: var(--color-accent-text); font-size: 1.375rem; font-weight: 650; line-height: 1; }
 
   .block { display: grid; gap: 2.5rem; padding-block: 4rem; }
@@ -200,9 +228,9 @@ page      JS raw   JS gzip     JS br  CSS gzip
   .answer-list { display: grid; gap: 0.875rem; padding-left: 1.1em; color: var(--color-muted); font-size: 0.9375rem; line-height: 1.6; list-style: square; }
   .answer-list li::marker { color: var(--color-accent-text); }
 
-  .rules { display: grid; gap: 2.5rem 2rem; }
-  .rule { display: grid; grid-template-rows: subgrid; grid-row: span 3; gap: 0.875rem; min-width: 0; padding-top: 1.25rem; border-top: 1px solid var(--color-accent); }
-  .rule-name { color: var(--color-accent-text); font-size: 0.875rem; font-weight: 500; }
+  .rules { display: grid; gap: 3rem; }
+  .rule { display: grid; grid-template-rows: subgrid; grid-row: span 3; gap: 0.875rem; min-width: 0; padding-top: 1.25rem; border-top: 1px solid var(--color-line-strong); }
+  .rule-name { color: var(--color-accent-text); font-size: 1.375rem; font-weight: 600; }
   .rule-text { color: var(--color-muted); font-size: 0.9375rem; line-height: 1.65; }
   .rule-code {
     margin: 0;
@@ -230,23 +258,28 @@ page      JS raw   JS gzip     JS br  CSS gzip
     from { clip-path: inset(0 100% 0 0); }
   }
 
-  .examples-block { padding-bottom: 0; }
-
   @media (min-width: 48rem) {
-    .step { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 2.5rem; align-items: start; }
-    .rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .step { grid-template-columns: minmax(0, 3fr) minmax(0, 5fr); gap: 3rem; align-items: start; }
     .examples :global(.section-nav-list) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
   }
 
+  @media (min-width: 54rem) {
+    .rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
   @media (min-width: 64rem) {
-    .head-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 4rem; align-items: start; }
+    .head-row { grid-template-columns: minmax(0, 3fr) minmax(0, 5fr); gap: 3rem; align-items: start; }
     .install { gap: 3rem; padding-block: 5rem; }
     .block { gap: 3rem; padding-block: 6rem; }
     .why { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 4rem; }
     .examples :global(.section-nav-list) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 
-  @media (min-width: 80rem) {
-    .rules { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto auto 1fr; }
+  @media (min-width: 90rem) {
+    .home-intro {
+      display: grid;
+      grid-template-rows: 1fr auto;
+      min-height: min(60vw, 70rem, calc(100svh - var(--header-height) - 1px));
+    }
   }
 </style>
