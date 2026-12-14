@@ -1,3 +1,5 @@
+import { dataUrl, layoutUrl } from './contract.js'
+
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b + 256).toString(16).slice(1)).join('')
 
 export const build = self.document?.documentElement.dataset.build ?? ''
@@ -12,3 +14,7 @@ export function checkBuild(res) {
 export let traceId = hex(16)
 export const newTrace = () => { traceId = hex(16) }
 export const traceHeaders = () => ({ traceparent: `00-${traceId}-${hex(8)}-01`, ...(build && { 'x-pragma-build': build }) })
+
+const get = u => fetch(u, { headers: { accept: 'application/json', ...traceHeaders() } })
+export const fetchData = url => get(dataUrl(url))
+export const fetchLayout = url => get(layoutUrl(url))

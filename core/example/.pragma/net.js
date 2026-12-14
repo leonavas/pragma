@@ -1,15 +1,13 @@
-import { traceHeaders, checkBuild } from './trace.js'
-import { DATA_ID, dataUrl, layoutUrl } from './contract.js'
+import { checkBuild, fetchData, fetchLayout } from './trace.js'
+import { DATA_ID } from './contract.js'
+
+export { fetchData, fetchLayout }
 
 let leaving = false, K, layoutSeq = 0
 
 const parse = t => { try { return JSON.parse(t) } catch { return t || null } }
 const isObject = v => v !== null && typeof v === 'object'
 const redirectOf = r => (isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string' ? r.redirect.location : null)
-
-const get = u => fetch(u, { headers: { accept: 'application/json', ...traceHeaders() } })
-export const fetchData = url => get(dataUrl(url))
-export const fetchLayout = url => get(layoutUrl(url))
 
 const problem = (body, status) => ({ ...(isObject(body) ? body : { message: body == null ? `Failed to load data (HTTP ${status})` : String(body) }), ...(status && { status }) })
 

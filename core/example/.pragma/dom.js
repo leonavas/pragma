@@ -118,7 +118,7 @@ const closed = el => !el[OPENED] && (el.localName === 'dialog' ? !el.open : el.h
 export function reveal(el) {
   if (el[OPENED]) return
   el[OPENED] = 1
-  H.reveal()
+  H.reveal(el[OWN])
 }
 
 function own(el, s, n, dp) {
@@ -169,7 +169,9 @@ export function visit(el, s0) {
   }
   readBy(null)
   if (d.e || d.m) el[S] = s
-  if (!closed(el)) {
+  if (closed(el)) {
+    if (!ow) own(el, s0, n0, dp)
+  } else {
     let last, id
     for (let n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 1) n[L] || visit(n, s)

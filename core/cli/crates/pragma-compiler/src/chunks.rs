@@ -135,7 +135,10 @@ pub fn bundle(
         route_entries.push(Some(import));
     }
     let core = crate::closure(mods, &[kernel.to_path_buf()], false);
-    let group_of: HashMap<String, String> = shared_groups(mods, routes, &core).into_iter().map(|(m, g)| (src_dir.join(m).to_string_lossy().into_owned(), g)).collect();
+    let mut group_of: HashMap<String, String> = shared_groups(mods, routes, &core).into_iter().map(|(m, g)| (src_dir.join(m).to_string_lossy().into_owned(), g)).collect();
+    for m in core {
+        group_of.insert(src_dir.join(m).to_string_lossy().into_owned(), "kernel".to_string());
+    }
     let name_of: Arc<_> = Arc::new(move |ids: Vec<String>, _: &rolldown::ChunkingContext| {
         let names: Vec<Option<String>> = ids.iter().map(|id| group_of.get(id).cloned()).collect();
         Box::pin(async move { Ok::<_, anyhow::Error>(names) }) as std::pin::Pin<Box<dyn Future<Output = anyhow::Result<Vec<Option<String>>>> + Send>>
@@ -152,7 +155,11 @@ pub fn bundle(
         chunk_filenames: Some(ChunkFilenamesOutputOption::String("chunks/[name]-[hash].js".into())),
         hash_characters: Some(HashCharacters::Hex),
         preserve_entry_signatures: Some(PreserveEntrySignatures::AllowExtension),
-        code_splitting: Some(CodeSplittingMode::Advanced(ManualCodeSplittingOptions { groups: Some(vec![groups]), ..ManualCodeSplittingOptions::default() })),
+        code_splitting: Some(CodeSplittingMode::Advanced(ManualCodeSplittingOptions {
+            include_dependencies_recursively: Some(false),
+            groups: Some(vec![groups]),
+            ..ManualCodeSplittingOptions::default()
+        })),
         minify: Some(RawMinifyOptions::Bool(true)),
         define: Some(["self.__pragmaDev", "globalThis.__pragmaDev"].map(|k| (k.to_string(), "false".to_string())).into_iter().collect()),
         legal_comments: Some(LegalComments::None),

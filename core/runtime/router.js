@@ -1,5 +1,4 @@
-import { traceHeaders, newTrace, build, checkBuild } from './trace.js'
-import { fetchData } from './net.js'
+import { traceHeaders, newTrace, build, checkBuild, fetchData } from './trace.js'
 import { MAIN, MANIFEST, ROUTE_CSS, SHARED_CSS, matchRoute, pageUrl, sortRoutes } from './contract.js'
 
 const MAX_HOPS = 20

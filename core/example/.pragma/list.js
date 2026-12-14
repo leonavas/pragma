@@ -1,4 +1,4 @@
-import { H, K, L, RD, PART, DEV, ctx, outer, fail, visit, clone, of, sib, scopes, waitsForCss } from './dom.js'
+import { H, K, L, RD, PART, ctx, outer, fail, visit, clone, of, sib, scopes, waitsForCss } from './dom.js'
 
 const END = Symbol()
 const jobs = new Map()
@@ -33,7 +33,7 @@ function list(t, d, s, last, id) {
 function items(t, d, s, top, id) {
   const old = new Map(), [sc, keys] = scopes(d, s), keep = new Set(keys)
   for (let n = sib(t); of(n, id); n = sib(n)) old.set(n.getAttribute('data-key'), n)
-  if (DEV && keep.size < keys.length) fail(`duplicate key in <for ${d.v} in ${d.p.join('.')}>`)
+  if (globalThis.__pragmaDev && keep.size < keys.length) fail(`duplicate key in <for ${d.v} in ${d.p.join('.')}>`)
   for (const [k, n] of old) if (!keep.has(k)) H.drop(n)
   const fresh = new Set(), skipped = []
   let made = 0, rest = false

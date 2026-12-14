@@ -1,4 +1,4 @@
-import { H, K, D, S as SCOPE, DEV, render, update, useTables, get, ctx, missing } from './dom.js'
+import { H, K, D, S as SCOPE, render, update, useTables, get, ctx, missing } from './dom.js'
 import { reactive, readers, create, rollback, S } from './state.js'
 import { MAIN, PRAGMA, coerce, isPlain, matchPattern, readonlyViews } from './contract.js'
 import { build, watchBuild } from './trace.js'
@@ -167,8 +167,9 @@ function flush() {
   H.flushed()
   next()
 }
-H.reveal = () => {
-  whole = 1
+H.reveal = owner => {
+  if (owner) dirty.add(owner)
+  else whole = 1
   flush()
 }
 
@@ -278,7 +279,7 @@ const services = {
   reload: () => recover(null, true),
 }
 
-const readonly = readonlyViews(isPlain, name => `pragma: "${name}" is a prop: props are read-only, also inside; copy what you change into a let (\`let rows = ${name}.map(row => ({ ...row }))\`)`)
+const readonly = globalThis.__pragmaDev && readonlyViews(isPlain, name => `pragma: "${name}" is a prop: props are read-only, also inside; copy what you change into a let (\`let rows = ${name}.map(row => ({ ...row }))\`)`)
 
 function instance(el, factory, w) {
   const target = {}, o = { el, w, target, scope: reactive(target) }
@@ -288,7 +289,7 @@ function instance(el, factory, w) {
       enumerable: true,
       get: () => {
         const v = coerce(o.w && Object.hasOwn(o.w, k) ? o.w[k] : el[D]?.p?.[k], d)
-        return DEV ? readonly(v, name) : v
+        return globalThis.__pragmaDev ? readonly(v, name) : v
       },
     })
   }
@@ -340,7 +341,7 @@ function fire(el, [p, args], e) {
   if (p.length === 1) fn = o.target[p[0]]
   else self = s && get(s, p.slice(0, -1)), (fn = self?.[p.at(-1)])
   if (typeof fn !== 'function') {
-    if (DEV) throw new Error(`pragma: @${e.type}="${p.join('.')}" needs a function, but it holds ${fn === null ? 'null' : typeof fn}: use a function or a const holding one (\`const saveLater = debounce(save, 300)\`)`)
+    if (globalThis.__pragmaDev) throw new Error(`pragma: @${e.type}="${p.join('.')}" needs a function, but it holds ${fn === null ? 'null' : typeof fn}: use a function or a const holding one (\`const saveLater = debounce(save, 300)\`)`)
     return
   }
   if (e.type === 'submit') e.preventDefault()
