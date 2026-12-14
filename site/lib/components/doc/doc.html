@@ -68,7 +68,7 @@
 </script>
 
 <div class="wrap">
-  <div class="doc-switcher sticky top-14 z-30 mb-10 flex h-12 items-center gap-2 border-b border-line bg-ground text-sm lg:hidden">
+  <div class="doc-switcher sticky z-30 mb-10 flex h-12 items-center gap-2 border-b border-line bg-ground text-sm lg:hidden">
     <a href="/examples" class="flex h-full items-center text-muted no-underline hover:text-ink">Examples</a>
     <span class="text-faint" aria-hidden="true">/</span>
     <details class="doc-sections">
@@ -103,7 +103,7 @@
 </div>
 
 <style>
-  [data-c="doc"] .doc-switcher { margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); }
+  [data-c="doc"] .doc-switcher { top: calc(var(--header-height) + 1px); margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); }
   [data-c="doc"] .doc-sections summary { margin-left: -0.5rem; list-style: none; }
   [data-c="doc"] .doc-sections summary::-webkit-details-marker { display: none; }
   [data-c="doc"] .doc-sections[open] .doc-sections-chevron { rotate: 180deg; }

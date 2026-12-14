@@ -52,7 +52,7 @@
 
     --measure: 68ch;
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-    --header-height: 3.5rem;
+    --header-height: 4rem;
     --switcher-height: 3rem;
     --gutter: 1.25rem;
   }
@@ -87,7 +87,10 @@
     :root { --gutter: 0.75rem; }
   }
   @media (min-width: 48rem) {
-    :root { --gutter: 2rem; }
+    :root {
+      --gutter: 2rem;
+      --header-height: clamp(4.5rem, 4.5vw, 5.25rem);
+    }
   }
 }
 
@@ -157,18 +160,14 @@
   .skip-link { position: fixed; top: -3rem; left: var(--gutter); z-index: 50; }
   .skip-link:focus { top: 0.625rem; }
 
-  html:has(.home-intro) { --header-height: 4rem; }
-  @media (min-width: 48rem) {
-    html:has(.home-intro) { --header-height: clamp(4.5rem, 4.5vw, 5.25rem); }
-  }
-  body:has(.home-intro) > header,
+  body > header,
   .home-intro {
     --wrap-width: clamp(76rem, 84vw, 124rem);
-    --home-nav-size: clamp(0.875rem, 1vw, 1.0625rem);
+    --nav-size: clamp(0.875rem, 1vw, 1.0625rem);
   }
   body > header nav {
     height: var(--header-height);
-    font-size: var(--home-nav-size, 0.875rem);
+    font-size: var(--nav-size);
   }
   body > header nav > a svg:first-child { width: 2.25em; height: 2.25em; }
   body > header nav > a svg + svg { width: 6em; height: auto; }
