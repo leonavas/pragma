@@ -54,6 +54,17 @@ jobs:
           npm ci --ignore-scripts
           node_modules/.bin/puppeteer browsers install chrome
 
+      - name: Allow the pinned Chrome binary to create its sandbox
+        run: |
+          chrome=$(node --input-type=module -e "import puppeteer from 'puppeteer'; console.log(puppeteer.executablePath())")
+          test -x "$chrome"
+          sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          profile pragma-bench "$chrome" flags=(unconfined) {
+            userns,
+          }
+          EOF
+
       - name: Compare five scenarios
         run: |
           node run.mjs "$RUNNER_TEMP/stable/pragma" "$RUNNER_TEMP/candidate/pragma"
