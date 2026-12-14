@@ -93,7 +93,7 @@
         <div class="media" :--media-width="$scene.mediaWidth" :--media-height="$scene.mediaHeight" :--box-x="$scene.box.x" :--box-y="$scene.box.y" :--box-scale="$scene.box.scale">
           <img src="/explainer/pragma-explainer-960.jpg" srcset="/explainer/pragma-explainer-640.jpg 640w, /explainer/pragma-explainer-768.jpg 768w, /explainer/pragma-explainer-960.jpg 960w, /explainer/pragma-explainer-1280.jpg 1280w, /explainer/pragma-explainer-1920.jpg 1920w" sizes="(min-width: 72rem) 72rem, 100vw" alt="" width="1920" height="1080" loading="lazy" fetchpriority="low" decoding="async" .poster-hidden="$scene.posterHidden">
           <video :src="$scene.previewSrc" :preload="$scene.previewPreload" muted loop playsinline aria-hidden="true" tabindex="-1"></video>
-          <video class="full" :src="$scene.fullSrc" controls playsinline preload="none" :tabindex="$fullTabIndex" aria-label="pragma in three minutes" @ended="videoEnded"></video>
+          <video class="full" :src="$scene.fullSrc" :controls="$scene.playing" playsinline preload="none" :tabindex="$fullTabIndex" aria-label="pragma in three minutes" @ended="videoEnded"></video>
           <div class="scrim" :--scrim="$scene.scrimOpacity"></div>
         </div>
       </div>

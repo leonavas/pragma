@@ -23,7 +23,7 @@
 .hero-prompt {
   margin-top: 2rem;
 }
-.hero-stack img {
+.hero-mark {
   width: min(110%, 26rem);
   position: relative;
   left: 50%;
@@ -38,7 +38,7 @@
     padding-block: clamp(4rem, 7.5vw, 7rem);
   }
   .hero-title { font-size: clamp(2.25rem, 5.15vw, 4rem); }
-  .hero-stack img {
+  .hero-mark {
     position: absolute;
     width: 135%;
     left: 54%;
@@ -61,11 +61,11 @@
     font-size: clamp(1.1875rem, 1.2vw, 1.5rem);
     margin-top: 1.375em;
   }
-  .hero-stack img { width: min(135%, clamp(42rem, 94svh, 66rem)); }
+  .hero-mark { width: min(135%, clamp(42rem, 94svh, 66rem)); }
   .hero-prompt { margin-top: clamp(2.25rem, 2.25vw, 3rem); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .hero-stack img { animation: pipe-in 1.2s var(--ease-out) both; }
+@media (min-width: 44rem) and (prefers-reduced-motion: no-preference) {
+  .hero-mark { animation: pipe-in 1.2s var(--ease-out) both; }
 }
 @keyframes pipe-in {
   from { opacity: 0.6; transform: translate(-1rem, -0.6667rem); }

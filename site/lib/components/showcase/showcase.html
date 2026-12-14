@@ -130,12 +130,19 @@
   }
 
   function mount(el) {
-    const unpaint = paint(el)
+    let unpaint
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      unpaint = paint(el)
+    }, { rootMargin: '500px 0px' })
+    observer.observe(el)
     const stage = el.querySelector('.showcase-stage')
     const unwatch = stage.querySelector('[data-c="frame"]') ? () => {} : watch(stage)
     return () => {
       clearTimeout(resetTimer)
-      unpaint()
+      observer.disconnect()
+      unpaint?.()
       unwatch()
     }
   }
