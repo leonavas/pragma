@@ -56,7 +56,7 @@ jobs:
 
       - name: Allow the pinned Chrome binary to create its sandbox
         run: |
-          chrome=$(node --input-type=module -e "import puppeteer from 'puppeteer'; console.log(puppeteer.executablePath())")
+          chrome=$(node --input-type=module -e "import puppeteer from 'puppeteer'; console.log(await puppeteer.executablePath())")
           test -x "$chrome"
           sudo apparmor_parser -r <<EOF
           abi <abi/4.0>,
