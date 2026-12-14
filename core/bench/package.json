@@ -1,0 +1,8 @@
+{
+  "name": "pragma-bench",
+  "private": true,
+  "dependencies": {
+    "lighthouse": "13.6.0",
+    "puppeteer": "25.19.0"
+  }
+}

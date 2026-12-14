@@ -1,0 +1,20 @@
+<script>
+  import { stream } from 'pragma'
+
+  let reply = ''
+  async function ask() {
+    for await (const chunk of stream('answer', {})) reply += chunk.text
+  }
+</script>
+
+<title>Chat</title>
+<h1>Build assistant</h1>
+<button type="button" class="btn" @click="ask">Ask</button>
+<output class="block min-h-16">{$reply}</output>
+<for message in data.messages key=message.id>
+  <p class="py-2">
+    <for part in message.parts key=part.index>
+      <span .font-bold="part.bold" .font-mono="part.code">{part.text}</span>
+    </for>
+  </p>
+</for>

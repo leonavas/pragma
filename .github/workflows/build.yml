@@ -8,11 +8,13 @@ on:
       - "core/**"
       - "site/**"
       - ".github/workflows/build.yml"
+      - ".github/workflows/performance.yml"
   pull_request:
     paths:
       - "core/**"
       - "site/**"
       - ".github/workflows/build.yml"
+      - ".github/workflows/performance.yml"
   workflow_dispatch:
 
 permissions:
@@ -30,8 +32,25 @@ jobs:
   cli:
     name: CLI (linux x64)
     runs-on: ubuntu-24.04
+    outputs:
+      performance: ${{ steps.changes.outputs.performance }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect performance-sensitive changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=true
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] &&
+             (git cat-file -e "$BASE" || git fetch --depth=1 origin "$BASE") &&
+             git diff --quiet "$BASE" HEAD -- core/runtime core/cli core/starter core/bench .github/workflows/performance.yml; then
+            run=false
+          fi
+          echo "performance=$run" >> "$GITHUB_OUTPUT"
 
       # The binary embeds core/starter, core/runtime and core/docs (see build.rs),
       # so the key covers them too. On a hit, Rust is not compiled at all.
@@ -65,6 +84,11 @@ jobs:
           path: core/cli/target/release/pragma
           if-no-files-found: error
           retention-days: 14
+
+  performance:
+    needs: cli
+    if: needs.cli.outputs.performance == 'true'
+    uses: ./.github/workflows/performance.yml
 
   site:
     name: Site (check, build, deploy)

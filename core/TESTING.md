@@ -34,3 +34,50 @@ pragma dev            # http://127.0.0.1:5180, live reload
 pragma check --strict # errors + accessibility warnings
 pragma build && pragma serve
 ```
+
+## Mobile performance
+
+The Build workflow compares the Linux binary with the latest stable release when
+`core/runtime`, `core/cli`, `core/starter`, `core/bench` or the performance workflow changes.
+Run Build manually to repeat the comparison. Release runs it before publishing.
+Neither `pragma build` nor `pragma check` starts a browser.
+
+For a local comparison, use Node 22.19 or newer and two release binaries.
+Pass the stable binary first. From the repository root, run
+
+```sh
+cd core/bench
+npm ci --ignore-scripts
+node_modules/.bin/puppeteer browsers install chrome
+node run.mjs "$STABLE" "$CANDIDATE"
+node report.mjs
+```
+
+Each binary creates a fresh app with its embedded runtime, builds the same fixtures
+and serves the production output. The runner alternates order between rounds on
+the same machine. It runs three rounds by default. Set `ROUNDS=5` to investigate
+an apparent regression. The lockfile pins Lighthouse and Puppeteer's Chrome version.
+
+| Scenario | Work after load |
+|---|---|
+| Landing with video | Play a local clip, then navigate to the dashboard via the SPA router |
+| Dashboard | Filter six 52-bar charts down to three |
+| Keyed list | Reverse 2,000 rows, check node identity and scroll to the end |
+| SSR chat | Render 40 messages with Markdown emphasis and code, then stream 20 chunks |
+| Components | Increment one of 300 counters, open and close a modal, check state |
+
+Each navigation uses a fresh browser context and Lighthouse's mobile defaults.
+A separate context measures interactions at 4× CPU slowdown. Dispatch measures
+synchronous work inside a scripted click. Action latency includes the wait for
+the expected DOM change and two animation frames. The stream duration includes
+the server's 20 ms pacing. These lab measurements do not estimate field INP.
+
+`results/` is replaced on each run. It contains production build sizes, individual
+Lighthouse JSON reports and traces, raw samples and a Markdown summary with
+medians, ranges and candidate deltas. CI publishes the summary and keeps the
+artifact for seven days.
+
+Aim for a score of 100, TBT below 50 ms, LCP below 1.5 s and zero CLS.
+Scores are advisory. A broken scenario or missing measurement fails the job.
+Before setting any regression gate, measure run-to-run noise with the same
+binary on both sides and reproduce the regression in another run.

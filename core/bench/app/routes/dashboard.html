@@ -1,0 +1,29 @@
+<script>
+  const charts = Array.from({ length: 6 }, (_, id) => ({
+    id,
+    title: 'Region ' + id,
+    bars: Array.from({ length: 52 }, (_, week) => ({ week, height: (id + week * 17) % 100 + '%' })),
+  }))
+  let visible = charts
+  function filter() {
+    visible = charts.filter(chart => chart.id % 2 === 0)
+  }
+</script>
+
+<title>Dashboard</title>
+<h1>Weekly sales</h1>
+<button class="btn" type="button" @click="filter">Filter regions</button>
+<for chart in $visible key=chart.id>
+  <section class="card">
+    <h2>{chart.title}</h2>
+    <div class="flex h-32 items-end gap-1">
+      <for bar in chart.bars key=bar.week>
+        <div class="bar flex-1 bg-ink" :--value="bar.height"></div>
+      </for>
+    </div>
+  </section>
+</for>
+
+<style>
+  .bar { height: var(--value); }
+</style>

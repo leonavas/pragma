@@ -1,0 +1,15 @@
+<script>
+  let counters = Array.from({ length: 300 }, (_, id) => ({ id }))
+</script>
+
+<title>Components</title>
+<h1>Counters</h1>
+<button type="button" class="btn" @open="details">Details</button>
+<c-modal id="details" title="Counters">
+  <p>Total: {$counters.length}</p>
+</c-modal>
+<section class="grid grid-cols-2 gap-2" aria-label="Counters">
+  <for counter in $counters key=counter.id>
+    <p-counter :label="counter.id"></p-counter>
+  </for>
+</section>

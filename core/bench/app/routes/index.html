@@ -1,0 +1,13 @@
+<script>
+  let plays = 0
+  function started() {
+    plays += 1
+  }
+</script>
+
+<title>Landing</title>
+<h1 class="text-4xl font-bold">Explore your reports</h1>
+<video width="320" height="180" muted controls playsinline preload="none" poster="/poster.jpg"
+  src="/demo.webm" aria-label="Product demo" @play="started"></video>
+<p>Plays: <output>{$plays}</output></p>
+<a class="btn btn-primary" href="/dashboard">View dashboard</a>

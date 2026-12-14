@@ -1,0 +1,15 @@
+<script>
+  let rows = Array.from({ length: 2000 }, (_, id) => ({ id, title: 'Record ' + id }))
+  function reverse() {
+    rows = rows.toReversed()
+  }
+</script>
+
+<title>List</title>
+<h1>Records</h1>
+<button class="btn" type="button" @click="reverse">Reverse</button>
+<ul>
+  <for row in $rows key=row.id>
+    <li class="border-b border-line py-2">{row.title}</li>
+  </for>
+</ul>

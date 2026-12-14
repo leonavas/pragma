@@ -1,0 +1,67 @@
+name: Performance
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        type: string
+        default: pragma-linux-x64
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Mobile vs latest stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: core/bench
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Prepare candidate and verify stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          archive=pragma-x86_64-unknown-linux-gnu.tar.gz
+          cd "$RUNNER_TEMP/candidate"
+          if [[ -f "$archive" ]]; then tar -xzf "$archive" pragma; fi
+          chmod +x pragma
+          mkdir "$RUNNER_TEMP/stable"
+          cd "$RUNNER_TEMP/stable"
+          gh release download --pattern "$archive" --pattern SHA256SUMS.txt
+          sha256sum --check --ignore-missing SHA256SUMS.txt
+          tar -xzf "$archive" pragma
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: core/bench/package-lock.json
+
+      - name: Install pinned Lighthouse and Chrome
+        run: |
+          npm ci --ignore-scripts
+          node_modules/.bin/puppeteer browsers install chrome
+
+      - name: Compare five scenarios
+        run: |
+          node run.mjs "$RUNNER_TEMP/stable/pragma" "$RUNNER_TEMP/candidate/pragma"
+          node report.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: core/bench/results/
+          retention-days: 7
