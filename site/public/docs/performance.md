@@ -122,6 +122,19 @@ function mount(el) {
 
 Read the route entry size in `pragma build` after you add a component: a jump of a few kB on a page that was small is a component to load this way.
 
+## Sections below the fold
+
+On a long page, let the browser skip layout and paint for a heavy section while it is off screen. In the route's CSS, set the initial estimate to the section's measured height.
+
+```css
+.gallery {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 60rem;
+}
+```
+
+After the first render, the browser remembers the actual height. Check the estimate at each breakpoint. A poor estimate can move the scrollbar and anchor targets. Reading a child's geometry in `mount` can force layout early. This CSS does not defer JS.
+
 ## Long lists
 
 A render that runs past 12 ms leaves the rest of each outer `<for>` (not one inside another `<for>` item) for a later task, so the browser can paint and answer input in between. Each task creates at least one more item, from where the last one stopped, until the list is complete. `mount` calls share the same 12 ms: the ones left run in the next task, in order. The later tasks run at background priority (`scheduler.postTask`, else `setTimeout`). You add nothing to the markup.
@@ -136,11 +149,15 @@ A navigation by the router swaps pages inside a View Transition. A full page loa
 
 ## Updates
 
+On the first open of a dialog or popover, Pragma renders the deferred contents in the overlay's scope and processes any pending updates. Unrelated lists and components keep their state.
+
 After the first render, a change re-renders only what reads it: a `{}`, `:attr`, `:class`, `:show` or `:--name` binding patches itself, and a change read by `<if>`, `<for>`, `:model` or a component prop re-renders only the element that holds that block or component. A change nobody reads does nothing. An event handler does not re-render the page by itself.
 
 ## Images
 
 Put images in `public/` and write the path from the site root (`<img src="/img/hero.avif" alt="...">`).
+
+For a small SVG used once above the fold, a static component with inline SVG can save a request. It adds bytes to the HTML. Keep IDs unique across the document, including gradients and masks. For repeated artwork, an external image lets the browser reuse the cached file.
 
 - `pragma build` copies each `public/` file that a static `src`, `srcset` or `poster` names (on `<img>`, `<source>`, `<video>`) to `/assets/<folder>/<name>-<hash>.<ext>` and writes that URL in the prebuilt HTML and in the SSR output. The browser caches it as `immutable`. The file also stays at its `public/` URL. `:src` and `src="/img/{p.id}.png"` stay as written. `pragma dev` keeps the `public/` URL.
 - A static `<img>` without `width` and `height` gets both from the file header, also in `pragma dev`. With only one of them, the build adds the other in proportion. A value you write is never changed. An SVG gets a size only from numeric `width`/`height` or a `viewBox`.

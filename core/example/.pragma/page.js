@@ -57,8 +57,7 @@ const StaleError = () => Object.assign(new Error('pragma: the app was updated; r
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
 const chunkOf = e => e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
-async function newer(e) {
-  const url = chunkOf(e)
+async function newer(url) {
   for (const ms of PROBES) {
     await wait(ms)
     const b = await latest()
@@ -77,10 +76,19 @@ async function restart(b, it) {
 }
 async function rescue(e, it, again) {
   if (!build || !navigator.onLine || !failed(e)) throw e
-  const b = await newer(e)
+  const b = await newer(chunkOf(e))
   if (b === AGAIN) return again()
   if (!b) throw e
   return restart(b, it)
+}
+// A stylesheet with no fallback left: load it again if it is back, or move to the newer build.
+async function cssLost(el) {
+  if (!build || !navigator.onLine) return
+  const b = await newer(el.href)
+  if (b && b !== AGAIN) stale(b)
+  if (!b || !el.isConnected) return
+  if (b === AGAIN) el.href = el.href
+  else recover(null)
 }
 // Called by the build around every app import() (js.rs wrap_dynamic_imports).
 self.__pragmaImport = f => {
@@ -129,7 +137,7 @@ const api = {
 let cur, queued, whole, mounts = [], layout = null, slicing = 0
 
 Object.defineProperties(K, Object.getOwnPropertyDescriptors({
-  log, redirect, schedule,
+  log, redirect, schedule, cssLost,
   skew: () => recover(null),
   get cur() { return cur },
   set layout(v) { layout = v },

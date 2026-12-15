@@ -805,7 +805,8 @@ entries hold only the what and the why.
   in idle) and moves on navigation (document), after a minute hidden, or when a call fails because
   of the deploy (chunk gone or `409 stale`, answered before app code runs): undo log of the
   handler, reload with page, stores, components, fields, focus and scroll carried across, then the
-  event replayed. One automatic reload per target build. What is left shows the notice chosen by
+  event replayed. A navigation never swaps to a page whose route CSS failed: it becomes a document
+  load (2026-12-15, v3chat lost all route CSS after a deploy). One automatic reload per target build. What is left shows the notice chosen by
   `update` (`popup` | `event` | `off`). *Why:* hundreds of deploys a day and Workers assets keep
   only the current deploy; a bucket of old assets needs infra and does not fix the action
   contract. *Discarded:* adopting the live DOM (the `data-b` ids are positional and node state

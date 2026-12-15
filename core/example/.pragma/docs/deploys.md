@@ -8,6 +8,8 @@ person does not notice, and carries the page across. Nothing to configure. Prod 
 |---|---|---|
 | A response carries a newer build (`x-pragma-build`) | Marks itself stale (`page.stale`), keeps running its own build. `action.js` was loaded in idle, so calls still work | nothing |
 | Navigation while stale | Loads the destination as a document; stores carried across | a page change |
+| Navigation whose JS or route CSS fails to load, or a newer build seen while they load | Keeps the current page as it is and loads the destination as a document; stores carried across | a page change |
+| The CSS of `<if>`/`<for>` blocks and its full fallback both fail | Probes as for a chunk: loads the CSS again if it is back, reloads with the page carried across if there is a newer build | nothing, or a fast page change |
 | Hidden for a minute while stale, nothing in flight | Reloads with the page carried across | nothing |
 | `call()` / `stream()` fails: its chunk is gone, or the server answers `409 stale` (action or loader removed) | Undoes the handler's state writes, reloads, restores the page, replays the event | a fast page change |
 | An app's own `import()` fails (its chunk is gone, confirmed against `/_pragma/build.json`) | The build wraps every `import()` of app code: the tab reloads with the page carried across and replays the event, before the app's `catch` runs (the promise never settles) | a fast page change |
