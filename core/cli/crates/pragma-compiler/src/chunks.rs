@@ -1,7 +1,7 @@
 use crate::Module;
 use pragma_diag::Diagnostic;
 use rolldown::{
-    Bundler, BundlerOptions, ChunkFilenamesOutputOption, CodeSplittingMode, HashCharacters, InputItem, IsExternal, LegalComments, LogLevel,
+    Bundler, BundlerOptions, ChunkFilenamesOutputOption, CodeSplittingMode, CommentsOptions, HashCharacters, InputItem, IsExternal, LegalComments, LogLevel,
     MakeAbsoluteExternalsRelative, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, OutputFormat, Platform, PreserveEntrySignatures, RawMinifyOptions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -175,6 +175,7 @@ pub fn bundle(
                 let _ = bundler.close().await;
                 Ok::<_, String>(out)
             })
+        comments: Some(CommentsOptions { legal: false, annotation: false, jsdoc: false }),
         })
         .join()
         .unwrap_or_else(|_| Err("the JS bundler crashed".into()))

@@ -1,7 +1,7 @@
 use pragma_diag::Diagnostic;
 use pragma_jslint::Imported;
 use rolldown::{
-    Bundler, BundlerOptions, ChunkFilenamesOutputOption, InputItem, LegalComments, LogLevel, OutputFormat, Platform, RawMinifyOptions, ResolveOptions,
+    Bundler, BundlerOptions, ChunkFilenamesOutputOption, CommentsOptions, InputItem, LegalComments, LogLevel, OutputFormat, Platform, RawMinifyOptions, ResolveOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -298,6 +298,7 @@ pub fn bundle(root: &Path, cache_dir: &Path, prod: bool, requests: &BTreeMap<Str
         }),
         module_types: Some([("css".to_string(), rolldown_common::ModuleType::Empty)].into_iter().collect()),
         legal_comments: Some(LegalComments::None),
+        comments: prod.then_some(CommentsOptions { legal: false, annotation: false, jsdoc: false }),
         log_level: Some(LogLevel::Silent),
         ..BundlerOptions::default()
     };
