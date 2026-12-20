@@ -17,6 +17,6 @@ export let traceId = hex(16)
 export const newTrace = () => { traceId = hex(16) }
 export const traceHeaders = () => ({ traceparent: `00-${traceId}-${hex(8)}-01`, ...(build && { 'x-pragma-build': build }) })
 
-const get = u => fetch(u, { headers: { accept: 'application/json', ...traceHeaders() } })
+const get = u => fetch(u, { headers: { accept: 'application/json', ...traceHeaders() } }).then(checkBuild)
 export const fetchData = url => get(dataUrl(url))
 export const fetchLayout = url => get(layoutUrl(url))

@@ -17,7 +17,11 @@ export default function applyBlockCss(K, schedule) {
   }
   el.onerror = () => {
     if (!el.isConnected) return finish()
-    el.onerror = finish
+    el.onerror = () => {
+      el.onerror = null
+      finish()
+      K.cssLost(el)
+    }
     el.onload = () => {
       if (el.isConnected) for (const part of document.querySelectorAll('[data-pragma-route-css]' + LIVE)) if (part !== el) part.remove()
       finish()

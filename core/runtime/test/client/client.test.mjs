@@ -952,7 +952,7 @@ test('event arguments accept the number literals the compiler accepts', async ()
   assert.deepEqual(p.errors, [])
 })
 
-async function deployed({ boot, init } = {}) {
+async function deployed({ boot, init, path = '/deploy' } = {}) {
   const ctx = await browser.newContext()
   if (init) await ctx.addInitScript(init)
   const page = await ctx.newPage()
@@ -966,7 +966,7 @@ async function deployed({ boot, init } = {}) {
     if (r.isNavigationRequest() && r.frame() === page.mainFrame()) page.docs++
   })
   await boot?.(page)
-  await page.goto(server.url + '/deploy')
+  await page.goto(server.url + path)
   if (boot) return page
   await page.waitForFunction(() => self.__deploy && history.state?.k)
   await page.evaluate(() => { self.__first = 1 })
@@ -1109,6 +1109,95 @@ test('deploy: hidden for a minute while a newer build exists reloads with page s
   assert.equal(p.docs, 2)
   assert.equal(await text(p, '#n'), '5')
   assert.equal(await text(p, '#qty'), '2')
+})
+
+const color = (p, sel) => p.evaluate(s => getComputedStyle(document.querySelector(s)).color, sel).catch(() => null)
+const go = (p, to) => p.evaluate(to => { __deploy.navigate(to) }, to)
+const TITLE = 'rgb(1, 2, 3)', BLOCK = 'rgb(4, 5, 6)'
+
+test('deploy: a route whose CSS the deploy removed loads as a document, styled, with the stores carried', async () => {
+  const p = await deployed()
+  await gone(p, '/assets/styled.css', 1)
+  await p.evaluate(() => { __deploy.shared.bag.count = 3 })
+  await go(p, '/styled')
+  await p.waitForURL('**/styled')
+  await reloaded(p)
+  assert.equal(p.docs, 2)
+  assert.equal(await color(p, '#title'), TITLE)
+  assert.equal(await text(p, '#qty'), '3')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: the current page keeps its CSS until the document that replaces it arrives', async () => {
+  const p = await deployed({ path: '/styled' })
+  await gone(p, '/assets/styled.css', 1)
+  await p.evaluate(() => {
+    addEventListener('pagehide', () => sessionStorage.setItem('left', JSON.stringify([getComputedStyle(document.querySelector('#title')).color, document.querySelectorAll('[data-pragma-pending]').length])))
+  })
+  await go(p, '/styled?to=2')
+  await p.waitForURL('**/styled?to=2')
+  await reloaded(p)
+  assert.deepEqual(await p.evaluate(() => JSON.parse(sessionStorage.getItem('left'))), [TITLE, 0])
+  assert.equal(p.docs, 2)
+})
+
+test('deploy: a newer build seen while the route CSS loads turns the navigation into a document load', async () => {
+  const p = await deployed()
+  let release
+  const held = new Promise(r => { release = r })
+  await p.route('**/assets/styled.css', async r => (await held, r.fallback()), { times: 1 })
+  await p.route('**/_action/**', r => r.fulfill({ headers: { 'content-type': 'application/json', 'x-pragma-build': 'b2' }, body: '{"name":"saved"}' }))
+  const asked = p.waitForRequest('**/assets/styled.css')
+  await go(p, '/styled')
+  await asked
+  await p.click('#save')
+  await p.waitForFunction(() => document.querySelector('#stale').textContent === 'true')
+  release()
+  await p.waitForURL('**/styled')
+  await reloaded(p)
+  assert.equal(p.docs, 2)
+  assert.equal(await color(p, '#title'), TITLE)
+})
+
+test('deploy: going back while stale does not give the page that was left to the one that loads', async () => {
+  const p = await deployed()
+  await go(p, '/styled')
+  await p.waitForFunction(() => document.title === 'Styled')
+  await p.evaluate(() => { __state.n = 5 })
+  await p.route('**/_action/**', r => r.fulfill({ headers: { 'content-type': 'application/json', 'x-pragma-build': 'b2' }, body: '{"name":"saved"}' }))
+  await p.click('#save')
+  await p.waitForFunction(() => document.querySelector('#stale').textContent === 'true')
+  await p.evaluate(() => { history.back() })
+  await p.waitForURL('**/deploy')
+  await reloaded(p)
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '#n'), '0')
+})
+
+test('deploy: block CSS and its full fallback both gone with a newer build reload the page once, carried', async () => {
+  const p = await deployed()
+  await serve(p, 'b2')
+  await gone(p, '/assets/blocks.css', 1)
+  await gone(p, '/assets/blocks-full.css', 1)
+  await p.evaluate(() => { __deploy.shared.bag.count = 3 })
+  await go(p, '/blocks')
+  await p.waitForURL('**/blocks')
+  await reloaded(p)
+  await p.waitForFunction(c => getComputedStyle(document.querySelector('#load')).color === c, BLOCK)
+  assert.equal(p.docs, 2)
+  assert.equal(await text(p, '#qty'), '3')
+  assert.deepEqual(p.errors, [])
+})
+
+test('deploy: block CSS that is back within the probes loads without a reload', async () => {
+  const p = await deployed()
+  await p.clock.install()
+  await gone(p, '/assets/blocks.css', 1)
+  await gone(p, '/assets/blocks-full.css', 2)
+  await go(p, '/blocks')
+  await advance(p, async () => (await color(p, '#load')) === BLOCK)
+  assert.equal(p.docs, 1)
+  assert.equal(await color(p, '#title'), TITLE)
 })
 
 test('deploy boot: an entry that fails before the kernel runs is probed and the page reloads when it is back', async () => {

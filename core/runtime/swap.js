@@ -37,11 +37,12 @@ const dirty = el =>
   : checks(el) ? el.checked !== el.defaultChecked
   : el.value !== el.defaultValue
 
-export function save(api, it, to = loc.href) {
-  const url = path(new URL(to, loc.href)), s = { v: 1, url, at: now(), stores: {} }
+// With `to` the page is being left (on back, location is already the destination): only stores go along.
+export function save(api, it, to) {
+  const url = path(new URL(to ?? loc.href, loc.href)), s = { v: 1, url, at: now(), stores: {} }
   for (const n in api.shared) s.stores[n] = plain(api.shared[n])
   const cur = api.cur
-  if (url === path(loc) && cur) {
+  if (!to && cur) {
     s.page = plain(cur.o.target)
     s.comps = {}
     for (const o of api.mounted) if (o !== cur.o && o.el.isConnected && o.el.dataset.c) s.comps[compKey(o.el)] = plain(o.target)
@@ -154,8 +155,7 @@ const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
 const lost = e => /dynamically imported module|importing a module script failed/i.test(e?.reason?.message ?? '')
 const calm = api => !api.busy() && !d.querySelector('dialog[open]') && ![...qsa('video,audio')].some(m => !m.paused)
 
-async function newer(api, e) {
-  const url = e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
+async function newer(api, url) {
   for (const ms of PROBES) {
     await wait(ms)
     const b = await latest()
@@ -175,10 +175,19 @@ async function restart(api, b, it) {
 }
 
 export async function rescue(api, e, it, again) {
-  const b = await newer(api, e)
+  const b = await newer(api, e?.message?.match(/https?:\/\/\S+?\.js/)?.[0])
   if (b === AGAIN) return again()
   if (!b) throw e
   return restart(api, b, it)
+}
+
+// A stylesheet with no fallback left: load it again if it is back, or move to the newer build.
+export async function cssLost(api, el) {
+  const b = await newer(api, el.href)
+  if (b && b !== AGAIN) api.stale(b)
+  if (!b || !el.isConnected) return
+  if (b === AGAIN) el.href = el.href
+  else api.recover(null)
 }
 
 export async function refused(api, it, tries) {

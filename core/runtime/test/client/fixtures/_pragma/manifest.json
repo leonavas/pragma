@@ -23,5 +23,7 @@
   {"pattern": "/:x/y/z", "html": "/[x]/y/z.html", "entry": "/assets/entry/_x_/y/z.js", "modules": ["/assets/cart.js"], "loader": false, "ssr": false},
   {"pattern": "/menu", "html": "/menu.html", "entry": "/assets/entry/menu.js", "modules": ["/assets/menu.js", "/assets/cart.js"], "loader": false, "ssr": false},
   {"pattern": "/prefs", "html": "/prefs.html", "entry": "/assets/entry/prefs.js", "modules": ["/assets/prefs.js", "/assets/cart.js", "/assets/theme.js"], "loader": false, "ssr": false},
-  {"pattern": "/deploy", "html": "/deploy.html", "entry": "/assets/entry/deploy.js", "modules": ["/assets/deploy.js", "/assets/deploy-bag.js"], "loader": false, "ssr": false, "build": "b1"}
+  {"pattern": "/deploy", "html": "/deploy.html", "entry": "/assets/entry/deploy.js", "modules": ["/assets/deploy.js", "/assets/deploy-bag.js"], "loader": false, "ssr": false, "build": "b1"},
+  {"pattern": "/styled", "html": "/styled.html", "entry": "/assets/entry/deploy.js", "modules": ["/assets/deploy.js", "/assets/deploy-bag.js"], "loader": false, "ssr": false, "build": "b1"},
+  {"pattern": "/blocks", "html": "/blocks.html", "entry": "/assets/entry/blocks.js", "modules": ["/assets/deploy.js", "/assets/deploy-bag.js"], "loader": false, "ssr": false, "build": "b1"}
 ]

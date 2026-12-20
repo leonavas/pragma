@@ -28,14 +28,16 @@ function stageRouteCss(doc) {
     if (el.localName === 'link') {
       el.rel = 'stylesheet'
       if (el.hasAttribute('data-pragma-blocks')) el.onload = el.onerror = e => { el.dataset.pragmaCssStatus = e.type }
-      else blocking.push(new Promise(r => { el.onload = el.onerror = r }))
+      else blocking.push(new Promise((r, j) => { el.onload = r; el.onerror = () => j(Error(`stylesheet failed to load: ${el.href}`)) }))
     }
     after ? after.after(el) : head.append(el)
     after = el
     staged.push(el)
   }
+  const ready = Promise.all(blocking)
+  ready.catch(noop)
   return [
-    Promise.all(blocking),
+    ready,
     () => staged.forEach(el => el.remove()),
     () => {
       for (const el of qa(`[${ROUTE_CSS}]:not([${P}])`, head)) el.remove()
@@ -58,9 +60,9 @@ export async function go(S, url, pop, replace, n, seq) {
   const { page } = S, t0 = performance.now()
   newTrace()
   const skewed = b => (b && build && b !== build && page.stale(b), page.next)
-  const jump = () => n === seq() && page.jump(url, pop, replace)
-  if (page.next) return jump()
   let e, doc, route, pending, css, moved
+  const jump = () => (css?.[1](), n === seq() && page.jump(url, pop, replace))
+  if (page.next) return jump()
   try {
     e = await S.entry(url)
     if (skewed(e?.build)) return jump()
@@ -76,11 +78,14 @@ export async function go(S, url, pop, replace, n, seq) {
       route = (await R).default
       page.install(route.use)
       await css[0]
+      if (page.next) return jump()
     } else e = null
   } catch (err) {
     if (err.moved) moved = err.moved
-    else if (page.next) return jump()
-    else page.log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
+    else {
+      if (!page.next) page.log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
+      return jump()
+    }
     e = null
   }
   if (n !== seq() || !e) {
