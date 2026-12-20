@@ -1,34 +1,30 @@
-import { DATA_ID, checkBuild, fetchData, fetchLayout } from './trace.js'
+import { checkBuild, fetchData, fetchLayout } from './trace.js'
 
-export { fetchData, fetchLayout }
+let leaving = 0, K, layoutSeq = 0
 
-let leaving = false, K, layoutSeq = 0
-
-const parse = t => { try { return JSON.parse(t) } catch { return t || null } }
 const isObject = v => v !== null && typeof v === 'object'
-const redirectOf = r => (isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string' ? r.redirect.location : null)
-
 const problem = (body, status) => ({ ...(isObject(body) ? body : { message: body == null ? `Failed to load data (HTTP ${status})` : String(body) }), ...(status && { status }) })
+const embedded = doc => {
+  const el = doc.getElementById('pragma-data')
+  return el && JSON.parse(el.textContent)
+}
 
-export function loadResult(r) {
-  const to = redirectOf(r)
-  if (to) return { redirect: to }
+function loadResult(r) {
+  if (isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string') return { redirect: r.redirect.location }
   r = isObject(r) ? r : {}
   return { data: r.data, layout: r.layout, error: r.error ? problem(r.error, r.error.status ?? 500) : null }
 }
 
-export async function load(response) {
-  let r
+async function load(response) {
   try {
-    const res = checkBuild(await response)
-    r = parse(await res.text())
+    const res = checkBuild(await response), t = await res.text()
+    let r
+    try { r = JSON.parse(t) } catch { r = t || null }
     if (res.status === 409 && r?.error?.code === 'stale') return K.skew(), null
-    if (!res.ok) r = { error: problem(isObject(r) && 'error' in r ? r.error : null, res.status) }
+    return res.ok ? loadResult(r) : { error: problem(isObject(r) && 'error' in r ? r.error : null, res.status) }
   } catch (e) {
-    if (leaving || e.name === 'AbortError') return null
-    r = { error: { message: e.message } }
+    return leaving || e.name === 'AbortError' ? null : { error: { message: e.message, status: 500 } }
   }
-  return loadResult(r)
 }
 
 function settle(p, result) {
@@ -40,32 +36,31 @@ function settle(p, result) {
 
 // Embedded SSR data settles synchronously: the page script must see what the server rendered with.
 function loadData(p, doc, pending) {
-  const embedded = p.route.ssr && doc.getElementById(DATA_ID)
-  if (embedded) {
-    const result = loadResult(JSON.parse(embedded.textContent))
-    if (!result.redirect) settle(p, result)
-    return Promise.resolve().then(() => K.cur === p && result.redirect && K.redirect(result.redirect, true))
+  const ssr = p.route.ssr && embedded(doc)
+  if (ssr) {
+    const r = loadResult(ssr)
+    if (!r.redirect) settle(p, r)
+    return Promise.resolve().then(() => K.cur === p && r.redirect && K.redirect(r.redirect, true))
   }
   p.page.loading = true
-  return load(pending ?? fetchData(p.url)).then(result => {
-    if (!result) return K.cur === p && K.schedule()
-    if (!result.redirect) settle(p, result)
-    if (K.cur === p) return result.redirect ? K.redirect(result.redirect, true) : K.schedule()
+  return load(pending ?? fetchData(p.url)).then(r => {
+    if (r && !r.redirect) settle(p, r)
+    if (K.cur === p) return r?.redirect ? K.redirect(r.redirect, true) : K.schedule()
   })
 }
 
 function loadLayout(pending, doc) {
   const n = ++layoutSeq
   if (!pending) {
-    const embedded = doc.getElementById(DATA_ID)
-    if (embedded) K.layout = JSON.parse(embedded.textContent).layout ?? null
+    const ssr = embedded(doc)
+    if (ssr) K.layout = ssr.layout ?? null
     return
   }
-  return load(pending).then(result => {
-    if (!result || n !== layoutSeq) return
-    if (result.redirect) return K.redirect(result.redirect, true)
-    if (result.error) return K.log.error('layout load failed', { 'error.message': result.error.message })
-    K.layout = result.layout ?? null
+  return load(pending).then(r => {
+    if (!r || n !== layoutSeq) return
+    if (r.redirect) return K.redirect(r.redirect, true)
+    if (r.error) return K.log.error('layout load failed', { 'error.message': r.error.message })
+    K.layout = r.layout ?? null
     K.schedule()
   })
 }
@@ -74,8 +69,9 @@ const refreshLayout = () => K.cur?.route.layout && loadLayout(fetchLayout(K.cur.
 
 export default function install(k) {
   K = k
-  addEventListener('beforeunload', () => { leaving = true })
-  addEventListener('pagehide', () => { leaving = true })
-  addEventListener('pageshow', () => { leaving = false })
+  const on = (e, v) => addEventListener(e, () => { leaving = v })
+  on('beforeunload', 1)
+  on('pagehide', 1)
+  on('pageshow', 0)
   K.net = { loadData, loadLayout, fetchData, fetchLayout, refreshLayout }
 }

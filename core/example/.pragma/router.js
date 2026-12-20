@@ -1,15 +1,15 @@
-import { traceHeaders, newTrace, build, checkBuild, fetchData } from './trace.js'
-import { MAIN, MANIFEST, ROUTE_CSS, SHARED_CSS, matchRoute, pageUrl, sortRoutes } from './contract.js'
+import { traceHeaders, checkBuild } from './trace.js'
+import { MANIFEST, matchRoute, pageUrl, sortRoutes } from './contract.js'
 
-const MAX_HOPS = 20
-const pages = new Map(), seen = new Set(), positions = new Map()
-const noop = () => {}
-let page, log, manifest, here, key, seq = 0, io, mo, hops = 0
+const d = document, loc = location, hist = history, A = 'a[href]', AC = 'aria-current'
+const qa = (s, r = d) => r.querySelectorAll(s)
+const pages = new Map(), seen = new Set(), noop = () => {}
+let manifest, io, mo, seq = 0, hops = 0, navP
 
+const nav = () => (navP ??= import('./nav.js').catch(e => { navP = null; throw e }))
 const where = u => u.pathname + u.search
 const newKey = () => Math.random().toString(36).slice(2)
-const CSS_LINKS = `link[rel=stylesheet], [${SHARED_CSS}], [${ROUTE_CSS}]`
-const hard = (url, pop, replace) => (pop ? location.reload() : location[replace ? 'replace' : 'assign'](url))
+const hard = (url, pop, replace) => (pop ? loc.reload() : loc[replace ? 'replace' : 'assign'](url))
 
 function entry(url) {
   manifest ??= fetch(MANIFEST, { headers: traceHeaders() })
@@ -20,122 +20,66 @@ function entry(url) {
 }
 
 // The assets binding redirects a raw /a/[id].html to /a/%5Bid%5D: compare decoded paths.
-const pagePath = u => decodeURI(new URL(u, location.href).pathname).replace(/(\/index)?\.html$/, '').replace(/\/$/, '')
+const pagePath = u => decodeURI(new URL(u, loc.href).pathname).replace(/(\/index)?\.html$/, '').replace(/\/$/, '')
 
-function html(u, anyStatus = false) {
+function html(u, anyStatus) {
   return fetch(u, { headers: traceHeaders() }).then(checkBuild).then(r => {
-    if (r.redirected && pagePath(r.url) !== pagePath(u)) return Promise.reject(Object.assign(new Error(`redirected to ${r.url}`), { moved: r.url }))
+    if (r.redirected && pagePath(r.url) !== pagePath(u)) return Promise.reject({ moved: r.url })
     return r.ok || anyStatus ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))
   })
 }
 
 function text(u) {
   let p = pages.get(u)
-  if (!p) {
-    p = html(u)
-    pages.set(u, p)
-    p.catch(() => pages.delete(u))
-  }
+  if (!p) pages.set(u, (p = html(u))), p.catch(() => pages.delete(u))
   return p
 }
 
-const own = el => (el.localName === 'meta' && el.name !== 'viewport' && !el.hasAttribute('charset')) || (el.localName === 'link' && el.rel !== 'stylesheet' && el.rel !== 'modulepreload' && !el.hasAttribute(ROUTE_CSS))
-
-function syncHead(doc) {
-  document.title = doc.title
-  const h = document.head
-  const old = [...h.children].filter(own), next = [...doc.head.children].filter(own)
-  if (old.length === next.length && old.every((el, i) => el.isEqualNode(next[i]))) return
-  const at = h.querySelector(CSS_LINKS)
-  for (const el of old) el.remove()
-  for (const el of next) h.insertBefore(document.importNode(el, true), at)
-}
-
-function stageRouteCss(doc) {
-  const head = document.head, staged = [], blocking = []
-  let after = [...head.querySelectorAll(CSS_LINKS)].at(-1)
-  for (const source of doc.head.querySelectorAll(`[${ROUTE_CSS}]`)) {
-    const el = document.importNode(source, true)
-    el.setAttribute('data-pragma-pending', '')
-    el.media = 'not all'
-    if (el.localName === 'link') {
-      el.rel = 'stylesheet'
-      if (el.hasAttribute('data-pragma-blocks')) {
-        el.onload = el.onerror = e => { el.dataset.pragmaCssStatus = e.type }
-      } else {
-        blocking.push(new Promise(resolve => { el.onload = el.onerror = resolve }))
-      }
-    }
-    after ? after.after(el) : head.append(el)
-    after = el
-    staged.push(el)
-  }
-  return {
-    ready: Promise.all(blocking),
-    discard() { for (const el of staged) el.remove() },
-    activate() {
-      for (const el of head.querySelectorAll(`[${ROUTE_CSS}]:not([data-pragma-pending])`)) el.remove()
-      for (const el of staged) {
-        el.removeAttribute('data-pragma-pending')
-        el.media = 'all'
-      }
-    },
-  }
-}
-
 const link = el => {
-  const a = el?.closest?.('a[href]')
-  return a && !a.target && !a.hasAttribute('download') && !a.hasAttribute('data-reload') && a.origin === location.origin ? a : null
+  const a = el?.closest?.(A)
+  return a && !a.target && !a.hasAttribute('download') && !a.hasAttribute('data-reload') && a.origin === loc.origin ? a : null
 }
 
 function preload(m) {
-  const href = new URL(m, location.href).href
-  if ([...document.querySelectorAll('link[rel=modulepreload]')].some(el => el.href === href)) return
-  const el = document.createElement('link')
-  el.rel = 'modulepreload'
-  el.href = href
-  document.head.append(el)
+  const href = new URL(m, loc.href).href
+  if (![...qa('link[rel=modulepreload]')].some(el => el.href === href)) d.head.append(Object.assign(d.createElement('link'), { rel: 'modulepreload', href }))
 }
 
-async function prefetch(href) {
-  if (page.next) return
+async function prefetch(href, warm) {
+  if (S.page.next) return
   const url = new URL(href), w = where(url)
-  if (seen.has(w) || w === here) return
+  if (seen.has(w) || w === S.here) return
   seen.add(w)
   const e = await entry(url).catch(noop)
   if (!e?.entry) return
+  if (warm) nav().catch(noop)
   if (!e.ssr) text(pageUrl(e.html)).catch(noop)
   for (const m of e.modules ?? []) preload(m)
 }
 
-function mark(path = location.pathname) {
-  for (const a of document.querySelectorAll('a[href]')) {
+function mark(path = loc.pathname) {
+  for (const a of qa(A)) {
     if (!link(a)) continue
-    if (a.pathname === path && !a.search && !a.hash) a.setAttribute('aria-current', 'page')
-    else if (a.getAttribute('aria-current') === 'page') a.removeAttribute('aria-current')
+    if (a.pathname === path && !a.search && !a.hash) a.setAttribute(AC, 'page')
+    else if (a.getAttribute(AC) === 'page') a.removeAttribute(AC)
   }
 }
 
-const watch = el => {
-  const a = link(el)
-  if (a) io.observe(a)
-}
-
+const watch = el => { const a = link(el); if (a) io.observe(a) }
 const idle = self.requestIdleCallback ?? setTimeout
-let added = new Set(), scanning = false
+let added = new Set(), scanning = 0
 
 function scan() {
-  scanning = false
+  scanning = 0
   const roots = added
   added = new Set()
   const covered = n => {
     for (let p = n.parentElement; p; p = p.parentElement) if (roots.has(p)) return true
-    return false
   }
   for (const n of roots) {
     if (!n.isConnected || covered(n)) continue
     if (n.localName === 'a') watch(n)
-    for (const a of n.querySelectorAll('a[href]')) watch(a)
+    for (const a of qa(A, n)) watch(a)
   }
 }
 
@@ -144,7 +88,7 @@ function watchAdded(records) {
     if (r.type === 'attributes') added.add(r.target)
     else for (const n of r.addedNodes) if (n.nodeType === 1) added.add(n)
   }
-  if (added.size && !scanning) scanning = true, idle(scan)
+  if (added.size && !scanning) scanning = 1, idle(scan)
 }
 
 function observe() {
@@ -154,12 +98,17 @@ function observe() {
     io = new IntersectionObserver(es => {
       for (const x of es) if (x.isIntersecting) io.unobserve(x.target), prefetch(x.target.href)
     })
-    for (const a of document.querySelectorAll('a[href]')) watch(a)
-    if (!mo) {
-      mo = new MutationObserver(watchAdded)
-      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] })
-    }
+    for (const a of qa(A)) watch(a)
+    if (!mo) (mo = new MutationObserver(watchAdded)).observe(d.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] })
   })
+}
+
+const S = { entry, html, text, preload, mark, observe, where, hard, newKey, pageUrl, redirect }
+
+function run(url, pop, replace) {
+  const n = ++seq
+  if (S.page.next) return S.page.jump(url, pop, replace)
+  return nav().then(m => m.go(S, url, pop, replace, n, () => seq), () => hard(url, pop, replace))
 }
 
 export function navigate(to, { replace = false } = {}) {
@@ -168,122 +117,33 @@ export function navigate(to, { replace = false } = {}) {
 }
 
 export function redirect(to, replace = false) {
-  const url = new URL(to, location.href)
-  if (url.origin === location.origin && ++hops <= MAX_HOPS) return go(url, false, replace)
+  const url = new URL(to, loc.href)
+  if (url.origin === loc.origin && ++hops <= 20) return run(url, false, replace)
   hard(url, false, replace)
 }
 
-async function go(to, pop, replace) {
-  const url = new URL(to, location.href), n = ++seq, t0 = performance.now()
-  newTrace()
-  const skewed = b => (b && build && b !== build && page.stale(b), page.next)
-  const jump = () => n === seq && page.jump(url, pop, replace)
-  if (page.next) return jump()
-  let e, doc, route, pending, css, moved
-  try {
-    e = await entry(url)
-    if (skewed(e?.build)) return jump()
-    if (e?.entry) {
-      pending = e.loader && !e.ssr ? fetchData(url) : undefined
-      pending?.catch(noop)
-      for (const m of e.modules ?? []) preload(m)
-      const R = import(e.entry)
-      R.catch(noop)
-      doc = new DOMParser().parseFromString(await (e.ssr ? html(url, true) : text(pageUrl(e.html))), 'text/html')
-      if (skewed(doc.documentElement.dataset.build)) return jump()
-      css = stageRouteCss(doc)
-      route = (await R).default
-      page.install(route.use)
-      await css.ready
-    } else e = null
-  } catch (err) {
-    if (err.moved) moved = err.moved
-    else if (page.next) return jump()
-    else log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
-    e = null
-  }
-  if (n !== seq || !e) {
-    css?.discard()
-    if (n !== seq) return
-    if (moved) return redirect(moved, pop || replace)
-    return hard(url, pop, replace)
-  }
-
-  positions.set(key, scrollY)
-  const stacked = page.closeOverlays()
-  if (pop) key = history.state?.k
-  else history[stacked || replace ? 'replaceState' : 'pushState']({ k: (key = newKey()) }, '', url)
-  here = where(url)
-
-  const swap = () => {
-    if (n !== seq) {
-      css?.discard()
-      return
-    }
-    page.leave()
-    const main = document.querySelector(MAIN), next = doc.querySelector(MAIN)
-    main.replaceChildren(...next.childNodes)
-    main.dataset.page = next.dataset.page
-    syncHead(doc)
-    css.activate()
-    const done = page.enter(route, url, doc, pending)
-    const y = pop ? positions.get(key) ?? 0 : 0
-    if (!pop && url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView()
-    else scrollTo(0, y)
-    if (y) done.then(() => n === seq && scrollTo(0, y))
-    if (!main.hasAttribute('tabindex')) main.tabIndex = -1
-    main.focus({ preventScroll: true })
-    mark()
-  }
-  if (!pop && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) await transition(swap)
-  else swap()
-  log.info('navigation', { 'url.path': url.pathname, 'pragma.route': route.pattern, 'pragma.navigation': pop ? 'pop' : replace ? 'replace' : 'push', 'duration_ms': Math.round(performance.now() - t0) })
-  observe()
-}
-
-// view-transition-name makes <main> a backdrop root (an inner backdrop-filter stops blurring):
-// set it only while a transition runs; only the newest transition removes it.
-let active = null
-
-function transition(swap) {
-  const html = document.documentElement
-  html.setAttribute('data-view-transition', '')
-  const vt = (active = document.startViewTransition(swap))
-  vt.finished.finally(() => {
-    if (active !== vt) return
-    active = null
-    html.removeAttribute('data-view-transition')
-  })
-  return vt.updateCallbackDone
-}
-
 export function startRouter(pageApi) {
-  page = pageApi
-  log = page.log
-  history.scrollRestoration = 'manual'
-  key = history.state?.k ?? newKey()
-  history.replaceState({ ...history.state, k: key }, '')
-  here = where(location)
+  S.page = pageApi
+  hist.scrollRestoration = 'manual'
+  S.key = hist.state?.k ?? newKey()
+  hist.replaceState({ ...hist.state, k: S.key }, '')
+  S.here = where(loc)
   mark()
 
   addEventListener('click', ev => {
     const a = link(ev.target)
     if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
-    if (a.hash && where(a) === here) return
+    if (a.hash && where(a) === S.here) return
     ev.preventDefault()
     mark(a.pathname)
     navigate(a.href)
   })
   addEventListener('popstate', () => {
-    if (page.popOverlay() || where(location) === here) return
-    go(location.href, true)
+    if (!S.page.popOverlay() && where(loc) !== S.here) run(new URL(loc.href), true)
   })
-  const hover = ev => {
-    const a = link(ev.target)
-    if (a) prefetch(a.href)
-  }
-  document.addEventListener('pointerenter', hover, true)
-  document.addEventListener('focusin', hover)
-  const loaded = new Promise(r => (document.readyState === 'complete' ? r() : addEventListener('load', r, { once: true })))
-  Promise.all([loaded, page.loaded]).then(observe)
+  const hover = ev => { const a = link(ev.target); if (a) prefetch(a.href, 1) }
+  d.addEventListener('pointerenter', hover, true)
+  d.addEventListener('focusin', hover)
+  const loaded = new Promise(r => (d.readyState === 'complete' ? r() : addEventListener('load', r, { once: true })))
+  Promise.all([loaded, S.page.loaded]).then(observe)
 }

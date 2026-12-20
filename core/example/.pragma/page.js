@@ -49,6 +49,7 @@ const rescue = (e, it, again) => {
   if (!build || !navigator.onLine || !failed(e)) throw e
   return swaps().then(m => m.rescue(K, e, it, again), () => (location.reload(), new Promise(noop)))
 }
+const cssLost = el => build && navigator.onLine && swaps().then(m => m.cssLost(K, el), noop)
 // Called by the build around every app import() (js.rs wrap_dynamic_imports).
 self.__pragmaImport = f => {
   const it = firing
@@ -59,7 +60,7 @@ const loadActions = it => actions().catch(e => rescue(e, it, actions))
 let cur, queued, whole, mounts = [], layout = null, slicing = 0
 
 Object.setPrototypeOf(K, {
-  install, enter, leave, log, stale, recover, navigate, redirect, schedule, build,
+  install, enter, leave, log, stale, recover, navigate, redirect, schedule, build, cssLost,
   skew: () => recover(null),
   set layout(v) { layout = v },
   busy: () => busy,

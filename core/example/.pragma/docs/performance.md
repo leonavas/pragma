@@ -12,6 +12,7 @@ The build reads everything a route renders (layout, nested layouts, page, compon
 
 - **Static route**: no directive, no script, no store, no `load`, no `<dialog>` or `[popover]` (layout included). It ships no JS: no runtime, no modulepreload. Links to it and from it are normal page loads with a cross-document view transition. One `@click` or `{}` in the layout makes every route reactive.
 - **SSR route with no JS**: `ssr = true`, and the layout, page and components only read `data`, `params`, `query`, `layout` and `page` (`{}`, `:attr`, `.class`, `:--name`, `<if>`, `<for>`). No `@event`, `:model`, script, store, `<dialog>` or `[popover]`. The server renders the whole page, layout included. The page ships no JS and no `pragma-data`, and the report prints `0` JS. Links to it are normal page loads. If the build is not sure, the route stays reactive.
+- **Route that only prints the URL**: no `ssr`, `load`, script, store or overlay, no `<if>`/`<for>`, and the only directives are element text like `<b>{params.id}</b>` or `<p>Tab: {query.tab}</p>` (the element holds only text and `{params.x}`/`{query.x}`). It ships no module: a short inline script fills those texts from the URL before the first paint. Links to it are normal page loads.
 - **Reactive route**: one entry module (`/assets/routes/<route>-<hash>.js`) imports the kernel (state, DOM bindings, events) and only the modules the route uses: `<if>`/`<else>`, `<for>` (with long-list slicing), `:model`, enter/leave motion, recursive components, `:--name`, `persist`, `load`. Each block body is in the entry; the browser parses one only when it first renders.
 - **Loaded later**, never preloaded: the router (prefetch, SPA navigation, view transitions) and `log` load when the browser is idle after the first mount; `call`/`stream` load on the first call; overlays load on the first `open()`, or with the page when it has a modal, alert or dropdown. A link clicked before the router is in is a normal page load.
 - Modules used by 2+ routes go to shared chunks in `/assets/chunks/`. `await import()` stays a separate chunk. npm packages stay in `/assets/npm/` (`packages.md`). Asset names are URL-safe: `[id]` becomes `_id_`.
@@ -39,7 +40,7 @@ The build reads everything a route renders (layout, nested layouts, page, compon
 
 - Each module line gives the first construct that needs the module (layout, page, component or slot content, at the line you wrote). A file without a line means the whole file: a `<script>`, a store (`shared.x`, `export persist`) or a `.server.js` (`export load`, layout data).
 - `overlay.js` loads right after start, not in the first-load size.
-- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a module this route does not use, because other routes use it too.
+- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a small module this route does not use, when that saves a request on the routes that use it: at most about 0.5 kB gzip per route.
 
 To make a route lighter:
 

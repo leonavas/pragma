@@ -1,33 +1,36 @@
 import { H } from './dom.js'
 import { sameKind } from './base.js'
 
-const STORE_KEY = name => (name === 'theme' ? 'pragma:store:theme' : 'pragma:' + name)
-
 const persisted = []
-const pick = (t, keys) => JSON.stringify(Object.fromEntries(keys.filter(k => k in t).map(k => [k, t[k]])))
-function restore(t, keys, saved) {
+function pick(t, keys) {
+  const o = {}
+  for (const k of keys) if (k in t) o[k] = t[k]
+  return JSON.stringify(o)
+}
+function restore(t, keys, raw) {
+  const saved = JSON.parse(raw)
   if (saved && typeof saved === 'object') for (const k of keys) if (k in saved && sameKind(t[k], saved[k])) t[k] = saved[k]
 }
 
 export default function install(K) {
-  K.persist = (target, name, keys) => {
-    const k = STORE_KEY(name)
-    try { restore(target, keys, JSON.parse(localStorage.getItem(k))) } catch {}
-    persisted.push({ target, keys, k, j: pick(target, keys) })
+  K.persist = (t, name, keys) => {
+    const k = 'pragma:' + (name === 'theme' ? 'store:theme' : name)
+    try { restore(t, keys, localStorage.getItem(k)) } catch {}
+    persisted.push([t, keys, k, pick(t, keys)])
   }
   H.flushed = () => {
     for (const p of persisted) {
-      const j = pick(p.target, p.keys)
-      if (j === p.j) continue
-      p.j = j
-      try { localStorage.setItem(p.k, j) } catch {}
+      const j = pick(p[0], p[1])
+      if (j === p[3]) continue
+      p[3] = j
+      try { localStorage.setItem(p[2], j) } catch {}
     }
   }
   addEventListener('storage', e => {
-    const p = persisted.find(p => p.k === e.key)
+    const p = persisted.find(p => p[2] === e.key)
     if (!p || e.newValue == null) return
-    try { restore(p.target, p.keys, JSON.parse(e.newValue)) } catch { return }
-    p.j = e.newValue
+    try { restore(p[0], p[1], e.newValue) } catch { return }
+    p[3] = e.newValue
     K.schedule()
   })
 }
