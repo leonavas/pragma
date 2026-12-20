@@ -646,6 +646,13 @@ entries hold only the what and the why.
   on a `load` error it renders `page.error` itself. Unknown constructs keep the route reactive.
   No API, no flag. *Why:* the client had nothing to do but read data the server already
   rendered, and the data went twice.
+- **[firm]** (2026-12-20) A non-`ssr` route whose closure is static except element text made of
+  literals and `{params.x}`/`{query.x}` (no script, store, `load`, overlay, block, attribute
+  binding or mixed text with child elements) ships no module: the build writes each such text as
+  `data-url-text` (the same parts as the descriptor) and a ~300 B inline script fills them from
+  `location` as the runtime does (decoded path segments, all empty when one fails to decode;
+  `Object.fromEntries` of the query). *Why:* the route loaded the 5.5 kB kernel to copy the URL
+  into the page. SSR stays opt-in.
 - **[firm]** No feature flags: the build computes per route (layout, nested layouts, page,
   components, slots, stores, block bodies, server loaders, CSS) which runtime modules the route
   uses and generates one entry module that imports only those. Rolldown shares chunks between

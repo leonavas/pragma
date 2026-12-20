@@ -165,6 +165,57 @@ fn written(d: Dir, v: &str) -> String {
     }
 }
 
+pub const URL_TEXT: &str = "<script>{let s;try{s=location.pathname.split('/').filter(Boolean).map(decodeURIComponent)}catch{s=[]}const q=Object.fromEntries(new URLSearchParams(location.search));for(const e of document.querySelectorAll('[data-url-text]'))e.textContent=JSON.parse(e.dataset.urlText).map((v,i)=>i%2?(v.at?q[v[0]]:s[v])??'':v).join('')}</script>";
+
+pub fn url_text(body: &mut [Node], bodies: &[Element], pattern: &str) -> bool {
+    fn ok(nodes: &[Node]) -> bool {
+        nodes.iter().all(|n| {
+            let Node::Element(e) = n else { return true };
+            if e.name == INTERP || e.has(BUILD_DISABLED) {
+                return false;
+            }
+            e.attrs.iter().all(|a| match directive::parse(&a.name.to_ascii_lowercase()) {
+                Some(Some(Dir::Text)) => directive::template(a.value.as_deref().unwrap_or("")).is_ok_and(|parts| {
+                    parts.iter().all(|p| match p {
+                        directive::Part::Path(p) => p.split_once('.').is_some_and(|(r, k)| matches!(r, "params" | "query") && !k.is_empty() && !k.contains('.')),
+                        directive::Part::Text(_) => true,
+                    })
+                }),
+                Some(Some(d)) => !runtime_dir(d) && !matches!(d, Dir::With(_)) && a.name != "data-self",
+                _ => true,
+            }) && ok(&e.children)
+        })
+    }
+    fn fill(nodes: &mut [Node], segs: &[&str]) {
+        for n in nodes {
+            let Node::Element(e) = n else { continue };
+            if let Some(i) = e.attrs.iter().position(|a| a.name.eq_ignore_ascii_case("data-text")) {
+                let a = e.attrs.remove(i);
+                let parts: Vec<Value> = match tpl(a.value.as_deref().unwrap_or("")) {
+                    Value::Array(v) => v,
+                    v => vec![v],
+                };
+                let refs: Vec<Value> = parts
+                    .into_iter()
+                    .map(|v| match v.as_array().map(|p| (p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""))) {
+                        Some(("params", k)) => json!(segs.iter().position(|s| s.strip_prefix(':') == Some(k)).map_or(-1, |i| i as i64)),
+                        Some((_, k)) => json!([k]),
+                        None => v,
+                    })
+                    .collect();
+                e.attrs.push(Attr { name: "data-url-text".into(), value: Some(Value::Array(refs).to_string()), pos: a.pos });
+            }
+            fill(&mut e.children, segs);
+        }
+    }
+    if !bodies.is_empty() || !ok(body) {
+        return false;
+    }
+    let segs: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    fill(body, &segs);
+    true
+}
+
 const SERVER_ROOTS: &[&str] = &["data", "params", "query", "layout", "page"];
 
 pub fn server_only(body: &[Node], bodies: &[Element]) -> bool {
