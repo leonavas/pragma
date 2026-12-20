@@ -1,9 +1,8 @@
 import { traceHeaders, checkBuild } from './trace.js'
-import { actionUrl } from './contract.js'
 
+const CT = 'application/json'
 const parse = t => { try { return JSON.parse(t) } catch { return t || null } }
 const isObject = v => v !== null && typeof v === 'object'
-const redirectOf = r => (isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string' ? r.redirect.location : null)
 
 export class ActionError extends Error {
   constructor(name, status, body) {
@@ -15,9 +14,9 @@ export class ActionError extends Error {
 }
 
 async function post(url, name, input, accept, signal) {
-  const res = checkBuild(await fetch(actionUrl(url, name), {
+  const res = checkBuild(await fetch(`/_action${url.pathname.replace(/\/$/, '')}/${name}`, {
     method: 'POST',
-    headers: { accept, 'content-type': 'application/json', ...traceHeaders() },
+    headers: { accept, 'content-type': CT, ...traceHeaders() },
     body: JSON.stringify(input ?? null),
     signal,
   }))
@@ -27,16 +26,14 @@ async function post(url, name, input, accept, signal) {
 }
 
 async function result(res, follow) {
-  const r = parse(await res.text()), to = redirectOf(r)
-  return to ? void (await follow(to)) : r
+  const r = parse(await res.text())
+  return isObject(r) && Object.keys(r).length === 1 && typeof r.redirect?.location === 'string' ? void (await follow(r.redirect.location)) : r
 }
 
-export async function call(url, name, input, follow) {
-  return result(await post(url, name, input, 'application/json'), follow)
-}
+export const call = async (url, name, input, follow) => result(await post(url, name, input, CT), follow)
 
 export async function* stream(url, name, input, { signal } = {}, follow) {
-  const res = await post(url, name, input, 'application/x-ndjson, application/json', signal)
+  const res = await post(url, name, input, 'application/x-ndjson, ' + CT, signal)
   if (!(res.headers.get('content-type') ?? '').includes('ndjson')) {
     const r = await result(res, follow)
     if (r != null) yield r
@@ -84,10 +81,7 @@ export async function* runStream(api, it, name, input, options) {
     for (let tries = 0; ; tries++) {
       let sent = false
       try {
-        for await (const v of stream(api.cur.url, name, input, options, api.navigate)) {
-          sent = true
-          yield v
-        }
+        for await (const v of stream(api.cur.url, name, input, options, api.navigate)) sent = true, yield v
         return
       } catch (e) {
         if (sent || !isStale(e)) throw e
