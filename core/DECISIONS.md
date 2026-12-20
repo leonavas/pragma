@@ -498,8 +498,9 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   uncached HTML.
 - **[firm]** (2026-11-21) Route chunks in `pragma build` (rolldown, already used for npm): the
   core runtime is one chunk; each route is one chunk (page, components, stores, single-route
-  code); code used by 2+ routes is grouped by the exact set of routes, and a group under 4 kB
-  joins the closest group of a wider set (no page loads a chunk it would not load anyway).
+  code); code used by 2+ routes is grouped by the exact set of routes, and a small group joins a
+  group of a wider set when that costs less than it saves (no page loads a chunk it would not
+  load anyway).
   `import()` stays separate; npm files stay in `assets/npm/` as externals. The route JSON points
   to `chunk.js#p` / `#c<i>` / `#s<i>` (named re-exports, no namespace helper). `boot.js` has no
   top-level await (rolldown turns off chunk merging with TLA). `pragma dev` keeps one file per
@@ -509,6 +510,16 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   (MutationObserver) for viewport prefetch, so client-rendered `/app/<id>` lists get prefetched.
   (Changed 2026-11-24: one entry per route instead of one runtime chunk and the route JSON,
   "Kernel per route" below.)
+  (Changed 2026-12-20: the merge of small groups has a cost and a limit. Before, every group
+  under 4 kB joined the closest wider group, with no limit on the extra routes: on the site
+  `frame.js` (7 routes) went to 15 routes, `motion.js` (2) to 15, and the example pages loaded up
+  to 2 kB gzip they did not use. Now a group joins a wider one only when one request saved per
+  route (worth 1000 source bytes, ~0.3 kB gzip: ~135 B of chunk overhead plus the headers) is
+  worth more than the code the extra routes load without using, and no route gets more than
+  1536 source bytes (~0.45 kB gzip) of unused code in total. Site, 30 routes, gzip JS and
+  requests: 367.5 kB / 144 → 350.2 kB / 187. Rejected: no limit per route (347.7 kB / 153, but
+  `/` and `/guide` load `doc.js` without using it, +0.35 and +0.6 kB) and no merge at all
+  (353.0 kB / 208).)
 - **[superseded]** Budgets in `pragma.json` (`initialJsKb`, `routeJsKb`, `cssKb`, per-route
   `budgets.routes`), checked by build and check.
 - **[firm]** (2026-11-21) Binding-only updates: the full render records which bindings read each
