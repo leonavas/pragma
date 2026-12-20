@@ -1,4 +1,4 @@
-import { isPlain } from './contract.js'
+import { isPlain } from './base.js'
 
 const proxies = new WeakMap(), raws = new WeakMap()
 export const S = { n() {}, c: null, u: null }
@@ -30,7 +30,7 @@ const handler = {
   set(t, k, v) {
     v = raws.get(v) ?? v
     const had = Object.hasOwn(t, k), old = t[k], d = Object.getOwnPropertyDescriptor(t, k)
-    if (d?.get && !d.set) throw new TypeError(`pragma: "${String(k)}" is a prop and props are read-only`)
+    if (d?.get && !d.set) throw new TypeError(globalThis.__pragmaDev ? `pragma: "${String(k)}" is a prop and props are read-only` : '')
     undo(t, k)
     t[k] = v
     if (t !== S.c && (!had || old !== v || (Array.isArray(t) && k === 'length'))) S.n(t, k)

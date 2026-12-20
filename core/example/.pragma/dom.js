@@ -1,5 +1,5 @@
 import { readBy, forgetReads } from './state.js'
-import { lookup } from './contract.js'
+import { lookup } from './base.js'
 
 export const DEV = Boolean(self.__pragmaDev)
 export const D = Symbol(), S = Symbol(), L = Symbol(), RD = Symbol(), PART = Symbol()
@@ -11,50 +11,29 @@ export const ctx = { deep: 0, focus: null, end: Infinity }
 export const K = { overlay: null }
 export const B = {}
 
-export function waitsForCss(id) {
-  if (K.cssBlocks?.has(id)) return (K.cssMiss = true)
-  return false
-}
-
 export const fail = m => { throw new Error('pragma: ' + m) }
 export const missing = (what, file) => (DEV ? fail(`${what} needs ${file}.js (build bug)`) : undefined)
-const skip = (what, file) => (t, d, s, last, id) => (missing(what, file), [t, false, id])
+const no = (t, d, s, last, id) => [t, false, id]
 
 export const H = {
   on() {}, enter: (el, s) => s, remove() {}, reveal() {},
-  branch: skip('<if>', 'branch'), list: skip('<for>', 'list'),
+  branch: DEV ? (t, d, s, last, id) => (missing('<if>', 'branch'), [t, false, id]) : no,
+  list: DEV ? (t, d, s, last, id) => (missing('<for>', 'list'), [t, false, id]) : no,
   made() {}, drop: n => { H.remove(n); n.remove() }, stay() {}, done() {},
-  self: () => missing('data-self', 'self'), depth() {},
+  self: () => (DEV ? missing('data-self', 'self') : undefined), depth() {},
   input() {}, whole() {}, flushed() {},
 }
 
-const T = [null, null]
+export const T = [null, null]
 export function useTables(R, boot) {
   T[1] = R
   if (boot) T[0] = R
 }
-function from(k, id) {
+export function from(k, id) {
   const t = T[id[0] === 'l' ? 0 : 1]?.[k]
   return t && Object.hasOwn(t, id) ? t[id] : undefined
 }
-const outdated = (what, id) => fail(`no ${what} "${id}": the route entry is missing or out of date`)
-export const desc = id => from('b', id) ?? (DEV ? outdated('descriptor', id) : NONE)
-
-const NS = { 'http://www.w3.org/2000/svg': 'svg', 'http://www.w3.org/1998/Math/MathML': 'math' }
-const parsed = new Map()
-function parse(html, parent) {
-  const ns = NS[parent.namespaceURI], key = ns + html
-  let r = parsed.get(key)
-  if (!r) {
-    const t = document.createElement('template')
-    t.innerHTML = ns ? `<${ns}>${html}</${ns}>` : html
-    r = t.content.firstElementChild
-    parsed.set(key, (r = ns ? r.firstElementChild : r))
-  }
-  return r
-}
-export const body = (id, parent) => parse(from('t', id) ?? outdated('template body', id), parent)
-export const def = (id, el) => parse(T[1]?.d?.[id] ?? T[0]?.d?.[id] ?? outdated('definition', id), el)
+export const desc = id => from('b', id) ?? (DEV ? fail(`no descriptor "${id}": the route entry is missing or out of date`) : NONE)
 
 const unknown = path => (DEV ? fail(`unknown path "${path}"`) : undefined)
 export const get = (s, p) => lookup(s, p, unknown)
@@ -110,7 +89,7 @@ export function bind(el, b, s) {
       else if (el.classList.contains(a) !== v) el.classList.toggle(a, v)
       break
     default:
-      B[t] ? B[t](el, b, s) : missing(`binding kind ${t}`, t === 6 ? 'vars' : 'model')
+      B[t] ? B[t](el, b, s) : DEV && missing(`binding kind ${t}`, t === 6 ? 'vars' : 'model')
   }
 }
 
@@ -193,30 +172,6 @@ export function visit(el, s0) {
   }
   if (d.x === 1) outer.length = n0
   if (d.self) H.depth(-1, el)
-}
-
-export const sib = n => {
-  do n = n.nextSibling
-  while (n?.nodeType === 3)
-  return n
-}
-export const of = (n, id) => n?.nodeType === 1 && n.getAttribute('data-of') === id
-
-export function clone(t, d, id) {
-  const n = body(d.s, t.parentNode).cloneNode(true)
-  n.setAttribute('data-of', id)
-  H.made(n, t[RD] && !t[PART])
-  return n
-}
-
-export function scopes(d, s) {
-  const sc = [], keys = []
-  for (const it of get(s, d.p) ?? []) {
-    const c = { __proto__: s, [d.v]: it }
-    sc.push(c)
-    keys.push(String(get(c, d.k)))
-  }
-  return [sc, keys]
 }
 
 function settle() {

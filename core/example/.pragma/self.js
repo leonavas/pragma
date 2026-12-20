@@ -1,4 +1,5 @@
-import { H, D, ctx, def, fail, waitsForCss } from './dom.js'
+import { H, D, ctx, fail } from './dom.js'
+import { def, waitsForCss } from './blocks.js'
 
 const SELF_DEPTH = 64
 

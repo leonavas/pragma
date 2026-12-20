@@ -1,4 +1,4 @@
-import { MAIN, KEY, sameKind } from './contract.js'
+import { MAIN, KEY, PRAGMA, sameKind } from './contract.js'
 
 const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded', REPLAY_MS = 90e3
 const FIELDS = 'input:not([type=password]):not([type=file]):not([type=hidden]), textarea, select'
@@ -182,4 +182,82 @@ function popup(api) {
   document.body.append(box)
   // The live region exists before its text, so screen readers announce it.
   requestAnimationFrame(() => { text.textContent = say })
+}
+
+const noop = () => {}
+const differs = (api, b) => b && b !== api.build
+const latest = () => fetch(PRAGMA + 'build.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => j?.build ?? null, () => null)
+const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
+const wait = ms => new Promise(r => setTimeout(r, ms))
+const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
+const chunkOf = e => e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
+const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
+const lost = e => failed(e?.reason)
+const calm = api => !api.busy() && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
+
+async function newer(api, e) {
+  const url = chunkOf(e)
+  for (const ms of PROBES) {
+    await wait(ms)
+    const b = await latest()
+    if (differs(api, b)) return b
+    const r = url && (await fetch(url, { method: 'HEAD', cache: 'no-store' }).catch(() => null))
+    const h = r?.headers.get('x-pragma-build')
+    if (differs(api, h)) return h
+    if (r?.ok) return AGAIN
+  }
+  return null
+}
+
+async function restart(api, b, it) {
+  api.stale(b)
+  if (await api.recover(it)) return new Promise(noop)
+  throw StaleError()
+}
+
+export async function rescue(api, e, it, again) {
+  const b = await newer(api, e)
+  if (b === AGAIN) return again()
+  if (!b) throw e
+  return restart(api, b, it)
+}
+
+export async function refused(api, it, tries) {
+  const b = await latest()
+  if (differs(api, b)) return restart(api, b, it)
+  if (tries >= 3) throw StaleError()
+  await wait(1e3 << tries)
+}
+
+export async function failedImport(api, x, it) {
+  const b = await latest()
+  if (!differs(api, b)) throw x
+  api.stale(b)
+  api.recover(it)
+}
+
+let watching = false
+export function watch(api) {
+  if (watching) return
+  watching = true
+  const low = e => lost(e) || notice(api)
+  addEventListener('error', low)
+  addEventListener('unhandledrejection', low)
+}
+
+let inited = false, hidden = 0
+export function init(api) {
+  if (inited || !api.build) return
+  inited = true
+  addEventListener('unhandledrejection', e => lost(e) && latest().then(b => differs(api, b) && (api.stale(b), api.recover(null))))
+  const arm = () => {
+    clearTimeout(hidden)
+    if (document.visibilityState !== 'hidden') return
+    hidden = setTimeout(async () => {
+      api.stale(api.next ?? (await latest()))
+      if (api.next && document.visibilityState === 'hidden' && calm(api)) api.recover(null)
+    }, 60e3)
+  }
+  addEventListener('visibilitychange', arm)
+  if (document.visibilityState === 'hidden') arm()
 }

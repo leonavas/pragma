@@ -18,7 +18,7 @@ pub struct ChunkReport {
     pub contents: Vec<String>,
 }
 
-const KERNEL_FILES: &[&str] = &["page.js", "dom.js", "state.js"];
+const KERNEL_FILES: &[&str] = &["page.js", "dom.js", "state.js", "base.js"];
 
 pub fn contents(framework: &Path, modules: &[PathBuf]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

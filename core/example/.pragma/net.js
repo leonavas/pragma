@@ -1,5 +1,4 @@
-import { checkBuild, fetchData, fetchLayout } from './trace.js'
-import { DATA_ID } from './contract.js'
+import { DATA_ID, checkBuild, fetchData, fetchLayout } from './trace.js'
 
 export { fetchData, fetchLayout }
 

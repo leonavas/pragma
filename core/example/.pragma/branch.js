@@ -1,4 +1,5 @@
-import { H, L, RD, ctx, visit, clone, of, sib, get, waitsForCss } from './dom.js'
+import { H, L, RD, ctx, visit, get } from './dom.js'
+import { clone, of, sib, waitsForCss } from './blocks.js'
 
 function branch(t, d, s, last, id) {
   const chained = d.t > 2 && last, on = !chained && (d.t === 3 || !get(s, d.p) === !!d.n)

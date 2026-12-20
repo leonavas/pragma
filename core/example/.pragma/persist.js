@@ -1,5 +1,7 @@
 import { H } from './dom.js'
-import { STORE_KEY, sameKind } from './contract.js'
+import { sameKind } from './base.js'
+
+const STORE_KEY = name => (name === 'theme' ? 'pragma:store:theme' : 'pragma:' + name)
 
 const persisted = []
 const pick = (t, keys) => JSON.stringify(Object.fromEntries(keys.filter(k => k in t).map(k => [k, t[k]])))

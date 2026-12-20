@@ -1,7 +1,6 @@
-import { H, K, D, S as SCOPE, render, update, useTables, get, ctx, missing } from './dom.js'
+import { H, K, D, S as SCOPE, render, update, useTables, get, ctx, missing, DEV } from './dom.js'
 import { reactive, readers, create, rollback, S } from './state.js'
-import { MAIN, PRAGMA, coerce, isPlain, matchPattern, readonlyViews } from './contract.js'
-import { build, watchBuild } from './trace.js'
+import { MAIN, coerce, isPlain, matchPattern, readonlyViews } from './base.js'
 
 export { K }
 
@@ -22,7 +21,7 @@ const C = Symbol(), O = Symbol(), mounted = new Set(), comps = {}, types = new S
 const router = once(() => import('./router.js').then(m => (m.startRouter(api), m)))
 const overlays = once(() => import('./overlay.js').then(m => (m.initOverlays(), (K.overlay = m), schedule(), m)))
 const actions = once(() => import('./action.js'))
-const swaps = once(() => import('./swap.js'))
+const swaps = once(() => import('./swap.js').then(m => (m.init(api), m)))
 const { navigate, redirect } = later(router, ['navigate', 'redirect'])
 const { open, close, confirm } = later(overlays, ['open', 'close', 'confirm'])
 
@@ -32,55 +31,25 @@ const logs = once(() => import('./log.js').then(m => (m.initClientLog(location.h
 const log = { flush: () => real?.flush() }
 for (const l of ['debug', 'info', 'warn', 'error']) log[l] = (msg, attrs) => (real ? real[l](msg, attrs) : (queue.push([l, msg, attrs]), quiet(logs)(), undefined))
 
+const build = self.document?.documentElement.dataset.build ?? ''
 const MODE = document.documentElement.dataset.update ?? 'popup'
-let newest = null, busy = 0, firing = null, updating = false, watching = false
+let newest = null, busy = 0, firing = null, updating = false
 const noop = () => {}
 const differs = b => b && b !== build
+const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
 const stale = b => {
   if (!differs(b) || b === newest) return
   newest = b
   if (cur) cur.page.stale = true
-  quiet(swaps)()
-  if (watching) return
-  watching = true
-  const low = e => lost(e) || swaps().then(m => m.notice(api), noop)
-  addEventListener('error', low)
-  addEventListener('unhandledrejection', low)
+  quiet(swaps)().then(m => m?.watch(api))
 }
-watchBuild(stale)
-const latest = () => fetch(PRAGMA + 'build.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => j?.build ?? null, () => null)
 const recover = (it, force) => {
   if (it?.log) rollback(it.log)
   return swaps().then(m => m.reload(api, it, force), () => (location.reload(), true))
 }
-const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
-const wait = ms => new Promise(r => setTimeout(r, ms))
-const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
-const chunkOf = e => e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
-async function newer(e) {
-  const url = chunkOf(e)
-  for (const ms of PROBES) {
-    await wait(ms)
-    const b = await latest()
-    if (differs(b)) return b
-    const r = url && (await fetch(url, { method: 'HEAD', cache: 'no-store' }).catch(() => null))
-    const h = r?.headers.get('x-pragma-build')
-    if (differs(h)) return h
-    if (r?.ok) return AGAIN
-  }
-  return null
-}
-async function restart(b, it) {
-  stale(b)
-  if (await recover(it)) return new Promise(noop)
-  throw StaleError()
-}
-async function rescue(e, it, again) {
+const rescue = (e, it, again) => {
   if (!build || !navigator.onLine || !failed(e)) throw e
-  const b = await newer(e)
-  if (b === AGAIN) return again()
-  if (!b) throw e
-  return restart(b, it)
+  return swaps().then(m => m.rescue(api, e, it, again), () => (location.reload(), new Promise(noop)))
 }
 // Called by the build around every app import() (js.rs wrap_dynamic_imports).
 self.__pragmaImport = f => {
@@ -88,31 +57,13 @@ self.__pragmaImport = f => {
   return f().catch(e => rescue(e, it, f))
 }
 const loadActions = it => actions().catch(e => rescue(e, it, actions))
-async function refused(e, it, tries) {
-  if (e?.name !== 'ActionError' || e.status !== 409 || e.body?.code !== 'stale') throw e
-  const b = await latest()
-  if (differs(b)) return restart(b, it)
-  if (tries >= 3) throw StaleError()
-  await wait(1e3 << tries)
-}
-const calm = () => !busy && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
-const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
-const lost = e => failed(e?.reason)
-const watchImports = () => addEventListener('unhandledrejection', e => lost(e) && latest().then(b => differs(b) && (stale(b), recover(null))))
-let hidden = 0
-function watchHidden() {
-  addEventListener('visibilitychange', () => {
-    clearTimeout(hidden)
-    if (document.visibilityState !== 'hidden') return
-    hidden = setTimeout(async () => {
-      stale(newest ?? (await latest()))
-      if (newest && document.visibilityState === 'hidden' && calm()) recover(null)
-    }, 60e3)
-  })
-}
 
 const api = {
-  install, enter, leave, log, stale,
+  install, enter, leave, log, stale, recover, navigate, build,
+  busy: () => busy,
+  addBusy: d => { busy += d },
+  refresh: () => K.net?.refreshLayout(),
+  refused: (it, tries) => swaps().then(m => m.refused(api, it, tries), () => recover(it).then(() => new Promise(noop))),
   closeOverlays: () => K.overlay?.closeAll() ?? 0,
   popOverlay: () => K.overlay?.handlePopState() ?? false,
   get loaded() { return loaded },
@@ -129,7 +80,7 @@ const api = {
 let cur, queued, whole, mounts = [], layout = null, slicing = 0
 
 Object.defineProperties(K, Object.getOwnPropertyDescriptors({
-  log, redirect, schedule,
+  log, redirect, schedule, stale,
   skew: () => recover(null),
   get cur() { return cur },
   set layout(v) { layout = v },
@@ -224,48 +175,14 @@ function frame(fn) {
   }
 }
 
-const refresh = () => K.net?.refreshLayout()
 // Read `firing` now: the generator body runs only after the handler has returned.
 const stream = (name, input, options) => streaming(firing, name, input, options)
 async function* streaming(it, name, input, options) {
-  busy++
-  try {
-    for (let tries = 0; ; tries++) {
-      const m = await loadActions(it)
-      let sent = false
-      try {
-        for await (const v of m.stream(cur.url, name, input, options, navigate)) {
-          sent = true
-          yield v
-        }
-        return
-      } catch (e) {
-        if (sent) throw e
-        await refused(e, it, tries)
-      }
-    }
-  } finally {
-    busy--
-    refresh()
-  }
+  yield* (await loadActions(it)).runStream(api, it, name, input, options)
 }
-async function call(name, input) {
+const call = (name, input) => {
   const it = firing
-  busy++
-  try {
-    for (let tries = 0; ; tries++) {
-      const m = await loadActions(it)
-      try {
-        const r = await m.call(cur.url, name, input, navigate)
-        refresh()
-        return r
-      } catch (e) {
-        await refused(e, it, tries)
-      }
-    }
-  } finally {
-    busy--
-  }
+  return loadActions(it).then(m => m.run(api, it, name, input))
 }
 
 const services = {
@@ -306,7 +223,7 @@ function store(name, [factory, keys]) {
   const target = {}, scope = reactive(target)
   const a = create(target, () => factory?.(scope, services)) ?? {}
   for (const k in a) target[k] = a[k]
-  if (keys?.length) K.persist ? K.persist(target, name, keys) : missing('persist', 'persist')
+  if (keys?.length) K.persist ? K.persist(target, name, keys) : DEV && missing('persist', 'persist')
   api.adopt?.(target, null, name)
   return scope
 }
@@ -351,7 +268,7 @@ function fire(el, [p, args], e) {
     S.u = u
     firing = f
   }
-  if (build && typeof r?.then === 'function') r.then(null, x => (failed(x) ? latest().then(b => { if (!differs(b)) throw x; stale(b); recover(it) }) : Promise.reject(x)))
+  if (build && typeof r?.then === 'function') r.then(null, x => (failed(x) ? swaps().then(m => m.failedImport(api, x, it), () => Promise.reject(x)) : Promise.reject(x)))
 }
 
 export function leave() {
@@ -390,7 +307,7 @@ export function start(R, applyBlockCss) {
   install(R.use)
   if (booted) return
   booted = 1
-  if (build) self.__pragmaBooted = 1, watchHidden(), watchImports()
+  if (build) self.__pragmaBooted = 1
   if (!snap) return boot(R)
   swaps().then(m => {
     const after = m.restore(api, snap)
@@ -406,9 +323,9 @@ function boot(R) {
   self.__pd = self.__pl = null
   loaded = Promise.all([enter(R, url, document, pending), layoutDone]).catch(() => {})
   idle(() => {
-    quiet(logs)()
-    quiet(router)()
     // Loaded in idle so swap.js is in memory before a deploy removes its chunk.
     if (build) quiet(swaps)()
+    quiet(logs)()
+    quiet(router)()
   })
 }

@@ -1,4 +1,5 @@
-import { H, K, L, RD, PART, ctx, outer, fail, visit, clone, of, sib, scopes, waitsForCss } from './dom.js'
+import { H, K, L, RD, PART, ctx, outer, fail, visit } from './dom.js'
+import { clone, of, sib, scopes, waitsForCss } from './blocks.js'
 
 const END = Symbol()
 const jobs = new Map()

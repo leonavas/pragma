@@ -19,12 +19,12 @@ describe('pragma serve build output', () => {
     const entry = html.match(/<script type="module" src="([^"]+)"/)?.[1]
     return { entry: entry && name(entry), preloads }
   }
-  const LAZY = ['chunks/overlay', 'chunks/router', 'chunks/log', 'chunks/action']
+  const LAZY = ['chunks/overlay', 'chunks/router', 'chunks/log', 'chunks/action', 'chunks/swap']
 
   it('each page loads only its own entry and kernel; lazy chunks are never preloaded', async () => {
     const dashboard = await firstLoad('/')
     assert.equal(dashboard.entry, 'routes/index')
-    assert.ok(dashboard.preloads.includes('chunks/page'))
+    assert.ok(dashboard.preloads.includes('chunks/kernel'))
     assert.ok(!dashboard.preloads.some(chunk => chunk.startsWith('routes/') || LAZY.includes(chunk)))
     const shop = await firstLoad('/shop')
     assert.equal(shop.entry, 'routes/shop/index')

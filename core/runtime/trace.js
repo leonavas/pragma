@@ -1,13 +1,15 @@
-import { dataUrl, layoutUrl } from './contract.js'
+import { K } from './dom.js'
+
+export const DATA_ID = 'pragma-data'
+const dataUrl = url => '/_data' + url.pathname + url.search
+const layoutUrl = url => '/_layout' + url.pathname + url.search
 
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b + 256).toString(16).slice(1)).join('')
 
 export const build = self.document?.documentElement.dataset.build ?? ''
-let onBuild = null
-export const watchBuild = f => { onBuild = f }
 export function checkBuild(res) {
   const b = res?.headers?.get('x-pragma-build')
-  if (b && build && b !== build) onBuild?.(b)
+  if (b && build && b !== build) K.stale?.(b)
   return res
 }
 

@@ -57,3 +57,45 @@ export async function* stream(url, name, input, { signal } = {}, follow) {
     reader.cancel().catch(() => {})
   }
 }
+
+const isStale = e => e?.name === 'ActionError' && e.status === 409 && e.body?.code === 'stale'
+
+export async function run(api, it, name, input) {
+  api.addBusy(1)
+  try {
+    for (let tries = 0; ; tries++) {
+      try {
+        const r = await call(api.cur.url, name, input, api.navigate)
+        api.refresh()
+        return r
+      } catch (e) {
+        if (!isStale(e)) throw e
+        await api.refused(it, tries)
+      }
+    }
+  } finally {
+    api.addBusy(-1)
+  }
+}
+
+export async function* runStream(api, it, name, input, options) {
+  api.addBusy(1)
+  try {
+    for (let tries = 0; ; tries++) {
+      let sent = false
+      try {
+        for await (const v of stream(api.cur.url, name, input, options, api.navigate)) {
+          sent = true
+          yield v
+        }
+        return
+      } catch (e) {
+        if (sent || !isStale(e)) throw e
+        await api.refused(it, tries)
+      }
+    }
+  } finally {
+    api.addBusy(-1)
+    api.refresh()
+  }
+}

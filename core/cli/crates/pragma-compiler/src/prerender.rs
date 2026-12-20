@@ -70,7 +70,7 @@ impl Prerender {
     pub fn new(root: &Path, framework: &Path, modules: impl Iterator<Item = (PathBuf, String)>, packages: impl Iterator<Item = ((PathBuf, String), PathBuf)>) -> Option<Self> {
         let mut sources: HashMap<String, String> = modules.map(|(p, src)| (rel_str(&p), src)).collect();
         let packages: HashMap<(String, String), String> = packages.map(|((from, spec), to)| ((rel_str(&from), spec), rel_str(&to))).collect();
-        for file in [RENDER, "contract.js"] {
+        for file in [RENDER, "contract.js", "base.js"] {
             let path = framework.join(file);
             let src = std::fs::read_to_string(root.join(&path)).ok()?;
             sources.insert(rel_str(&path), src);
