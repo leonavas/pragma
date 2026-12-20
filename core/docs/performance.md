@@ -39,7 +39,7 @@ The build reads everything a route renders (layout, nested layouts, page, compon
 
 - Each module line gives the first construct that needs the module (layout, page, component or slot content, at the line you wrote). A file without a line means the whole file: a `<script>`, a store (`shared.x`, `export persist`) or a `.server.js` (`export load`, layout data).
 - `overlay.js` loads right after start, not in the first-load size.
-- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a module this route does not use, because other routes use it too.
+- The chunk sizes add up to the `JS gzip` of the route. A shared chunk can carry a small module this route does not use, when that saves a request on the routes that use it: at most about 0.5 kB gzip per route.
 
 To make a route lighter:
 

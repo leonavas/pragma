@@ -9,7 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const TINY_GROUP_BYTES: usize = 4096;
+// In source bytes, about 0.3 B gzip each once minified. A group joins a wider one when the requests it
+// saves are worth more than the code the extra routes load without using, up to a limit per route,
+// and only when those routes already load everything the group imports.
+const REQUEST_BYTES: usize = 1000;
+const UNUSED_BYTES: usize = 1536;
 
 pub struct Route {
     pub name: String,
@@ -54,30 +58,40 @@ fn shared_groups(mods: &BTreeMap<PathBuf, Module>, routes: &[Route], core: &[Pat
     for (i, r) in routes.iter().enumerate() {
         let Some(entry) = &r.entry else { continue };
         for m in crate::closure(mods, &entry.paths(), false) {
-            if !crate::is_npm(&m) && !core.contains(&m) {
+            if !core.contains(&m) {
                 used_by.entry(m).or_default().insert(i);
             }
         }
     }
     let mut groups: BTreeMap<BTreeSet<usize>, (Vec<PathBuf>, usize)> = BTreeMap::new();
-    for (m, set) in used_by.into_iter().filter(|(_, s)| s.len() > 1) {
-        let g = groups.entry(set).or_default();
-        g.1 += mods[&m].src.len();
-        g.0.push(m);
+    for (m, set) in used_by.iter().filter(|(m, s)| s.len() > 1 && !crate::is_npm(m)) {
+        let g = groups.entry(set.clone()).or_default();
+        g.1 += mods[m].src.len();
+        g.0.push(m.clone());
     }
-    let mut order: Vec<BTreeSet<usize>> = groups.keys().cloned().collect();
-    order.sort_by_key(|k| (k.len(), groups[k].1));
-    for set in order {
-        if groups[&set].1 >= TINY_GROUP_BYTES {
-            continue;
+    let mut unused: HashMap<usize, usize> = HashMap::new();
+    loop {
+        let mut best: Option<(usize, &BTreeSet<usize>, &BTreeSet<usize>)> = None;
+        for (set, (members, size)) in groups.iter().filter(|(_, g)| g.1 <= UNUSED_BYTES) {
+            let saved = REQUEST_BYTES * set.len();
+            let imported: Vec<&BTreeSet<usize>> = crate::closure(mods, members, false).iter().filter(|d| !members.contains(d)).filter_map(|d| used_by.get(d)).collect();
+            for wider in groups.keys().filter(|t| t.len() > set.len()) {
+                let cost = size * (wider.len() - set.len());
+                let better = cost <= saved && best.is_none_or(|b| saved - cost > b.0);
+                let fits = || wider.difference(set).all(|r| unused.get(r).copied().unwrap_or(0) + size <= UNUSED_BYTES);
+                if better && set.is_subset(wider) && imported.iter().all(|s| s.is_superset(wider)) && fits() {
+                    best = Some((saved - cost, set, wider));
+                }
+            }
         }
-        let wider = groups.iter().filter(|(t, _)| t.len() > set.len() && set.is_subset(t)).min_by_key(|(t, g)| (t.len(), usize::MAX - g.1)).map(|(t, _)| t.clone());
-        if let Some(wider) = wider {
-            let (moved, size) = groups.remove(&set).unwrap_or_default();
-            let g = groups.get_mut(&wider).expect("wider group");
-            g.0.extend(moved);
-            g.1 += size;
+        let Some((set, wider)) = best.map(|(_, s, w)| (s.clone(), w.clone())) else { break };
+        let (moved, size) = groups.remove(&set).unwrap_or_default();
+        for r in wider.difference(&set) {
+            *unused.entry(*r).or_default() += size;
         }
+        let g = groups.get_mut(&wider).expect("wider group");
+        g.0.extend(moved);
+        g.1 += size;
     }
     let mut ordered: Vec<(BTreeSet<usize>, Vec<PathBuf>)> = groups.into_iter().map(|(k, (m, _))| (k, m)).collect();
     ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
@@ -161,6 +175,7 @@ pub fn bundle(
             ..ManualCodeSplittingOptions::default()
         })),
         minify: Some(RawMinifyOptions::Bool(true)),
+        comments: Some(CommentsOptions { legal: false, annotation: false, jsdoc: false }),
         define: Some(["self.__pragmaDev", "globalThis.__pragmaDev"].map(|k| (k.to_string(), "false".to_string())).into_iter().collect()),
         legal_comments: Some(LegalComments::None),
         log_level: Some(LogLevel::Silent),
@@ -175,7 +190,6 @@ pub fn bundle(
                 let _ = bundler.close().await;
                 Ok::<_, String>(out)
             })
-        comments: Some(CommentsOptions { legal: false, annotation: false, jsdoc: false }),
         })
         .join()
         .unwrap_or_else(|_| Err("the JS bundler crashed".into()))
