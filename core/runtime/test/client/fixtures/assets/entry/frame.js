@@ -6,13 +6,14 @@ import self from '/core/self.js'
 import vars from '/core/vars.js'
 import persist from '/core/persist.js'
 import net from '/core/net.js'
+import frame from '/core/frame.js'
 import page from '/assets/frame.js'
 import c0 from '/assets/flag.js'
 import s0, { persist as s0p } from '/assets/cart.js'
 
 const R = {
   pattern: "/frame",
-  use: [branch, list, model, self, vars, persist, net],
+  use: [branch, list, model, self, vars, persist, net, frame],
   page,
   comps: { "flag": c0 },
   stores: { "cart": [s0, s0p] },

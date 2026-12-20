@@ -1939,6 +1939,31 @@ fn report_explains_what_pulled_each_runtime_module() {
 }
 
 #[test]
+fn frame_is_opt_in_for_pages_components_and_stores() {
+    let t = scratch(&[
+        ("routes/index.html", "<title>Direct</title><h1>Direct</h1>"),
+        ("routes/index.js", "import { frame as nextFrame } from 'pragma'\nfunction mount() { return nextFrame(() => {}) }\n"),
+        ("routes/component.html", "<title>Component</title><c-clock></c-clock>"),
+        ("lib/components/clock/clock.html", "<span>{shared.display.value}</span>"),
+        ("lib/state/display.js", "import { shared } from 'pragma'\nfunction value() { return shared.clock.value }\n"),
+        ("lib/state/clock.js", "import { frame } from 'pragma'\nlet value = 'clock'\nfunction tick() { frame(() => { value = 'tick' }) }\n"),
+        ("routes/plain.html", "<title>Plain</title><h1>{$label}</h1>"),
+        ("routes/plain.js", "let label = 'frame'\n"),
+    ]);
+    for mode in [Mode::Dev, Mode::Prod] {
+        let out = t.0.join(if mode == Mode::Dev { "dev" } else { "prod" });
+        let r = build(&BuildOptions { root: t.0.join("app"), out_dir: out, mode }).unwrap();
+        let page = |pattern: &str| r.pages.iter().find(|p| p.pattern == pattern).unwrap();
+        for (pattern, file) in [("/", "routes/index.js"), ("/component", "lib/state/clock.js")] {
+            let pull = page(pattern).pulls.iter().find(|p| p.module == "frame.js").unwrap();
+            assert_eq!(pull.file, Path::new(file));
+            assert!(page(pattern).chunks.iter().any(|c| c.contents.iter().any(|c| c == "frame.js")));
+        }
+        assert!(page("/plain").pulls.iter().all(|p| p.module != "frame.js"));
+    }
+}
+
+#[test]
 fn static_app_with_public_markdown_emits_cloudflare_worker() {
     let t = scratch(&[
         ("routes/index.html", "<title>Docs</title><h1>Docs</h1>"),

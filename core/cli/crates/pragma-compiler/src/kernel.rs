@@ -47,6 +47,7 @@ pub struct Uses {
     pub vars: bool,
     pub persist: bool,
     pub net: bool,
+    pub frame: bool,
 }
 
 impl Uses {
@@ -60,6 +61,7 @@ impl Uses {
             (self.vars, "vars", "vars.js"),
             (self.persist, "persist", "persist.js"),
             (self.net, "net", "net.js"),
+            (self.frame, "frame", "frame.js"),
         ];
         all.into_iter().filter(|(on, ..)| *on).map(|(_, name, file)| (name, file)).collect()
     }

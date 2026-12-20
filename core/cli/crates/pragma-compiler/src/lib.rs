@@ -564,6 +564,7 @@ struct PageOut<'a> {
     overlays: bool,
     bodies: Vec<html::Element>,
     scan: kernel::Scan,
+    frame: Option<PathBuf>,
     described: Option<kernel::Described>,
 }
 
@@ -891,6 +892,11 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         if let Some(x) = overlay_el {
             scan.origins.insert("overlay.js", x);
         }
+        let frame = page.module.iter()
+            .chain(exp.components.values().filter_map(|c| c.module.as_ref()))
+            .chain(sc.stores.iter().filter_map(|name| p.stores.get(name)))
+            .find(|m| scripts.get(*m).is_some_and(|s| s.services.iter().any(|n| n == "frame")))
+            .cloned();
         let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
         let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
         let reactive = !server_only && (scan.directive || scripts || loader);
@@ -903,7 +909,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             }
             None
         };
-        outs.push(PageOut { page, exp, loader, ssr, server_only, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, described });
+        outs.push(PageOut { page, exp, loader, ssr, server_only, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, frame, described });
     }
     diags.extend(missing_actions.diags());
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
@@ -1100,6 +1106,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             vars: o.scan.vars,
             persist: stores.iter().any(|s| s.2),
             net: o.loader || p.layout_server.is_some(),
+            frame: o.frame.is_some(),
         };
         for (_, file) in uses.modules() {
             if !opts.root.join(p.framework.join(file)).is_file() {
