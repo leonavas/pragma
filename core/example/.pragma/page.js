@@ -18,10 +18,10 @@ const later = (load, names) => Object.fromEntries(names.map(k => [k, (...a) => l
 
 let loaded
 const C = Symbol(), O = Symbol(), mounted = new Set(), comps = {}, types = new Set(), shared = {}, dirty = new Set()
-const router = once(() => import('./router.js').then(m => (m.startRouter(api), m)))
+const router = once(() => import('./router.js').then(m => (m.startRouter(K), m)))
 const overlays = once(() => import('./overlay.js').then(m => (m.initOverlays(), (K.overlay = m), schedule(), m)))
 const actions = once(() => import('./action.js'))
-const swaps = once(() => import('./swap.js').then(m => (m.init(api), m)))
+const swaps = once(() => import('./swap.js').then(m => (m.init(K), m)))
 const { navigate, redirect } = later(router, ['navigate', 'redirect'])
 const { open, close, confirm } = later(overlays, ['open', 'close', 'confirm'])
 
@@ -31,25 +31,23 @@ const logs = once(() => import('./log.js').then(m => (m.initClientLog(location.h
 const log = { flush: () => real?.flush() }
 for (const l of ['debug', 'info', 'warn', 'error']) log[l] = (msg, attrs) => (real ? real[l](msg, attrs) : (queue.push([l, msg, attrs]), quiet(logs)(), undefined))
 
-const build = self.document?.documentElement.dataset.build ?? ''
-const MODE = document.documentElement.dataset.update ?? 'popup'
+const { build = '', update: mode = 'popup' } = document.documentElement.dataset
 let newest = null, busy = 0, firing = null, updating = false
 const noop = () => {}
-const differs = b => b && b !== build
 const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
 const stale = b => {
-  if (!differs(b) || b === newest) return
+  if (!b || b === build || b === newest) return
   newest = b
   if (cur) cur.page.stale = true
-  quiet(swaps)().then(m => m?.watch(api))
+  quiet(swaps)().then(m => m?.watch(K))
 }
 const recover = (it, force) => {
   if (it?.log) rollback(it.log)
-  return swaps().then(m => m.reload(api, it, force), () => (location.reload(), true))
+  return swaps().then(m => m.reload(K, it, force), () => (location.reload(), true))
 }
 const rescue = (e, it, again) => {
   if (!build || !navigator.onLine || !failed(e)) throw e
-  return swaps().then(m => m.rescue(api, e, it, again), () => (location.reload(), new Promise(noop)))
+  return swaps().then(m => m.rescue(K, e, it, again), () => (location.reload(), new Promise(noop)))
 }
 // Called by the build around every app import() (js.rs wrap_dynamic_imports).
 self.__pragmaImport = f => {
@@ -58,33 +56,28 @@ self.__pragmaImport = f => {
 }
 const loadActions = it => actions().catch(e => rescue(e, it, actions))
 
-const api = {
-  install, enter, leave, log, stale, recover, navigate, build,
+let cur, queued, whole, mounts = [], layout = null, slicing = 0
+
+Object.setPrototypeOf(K, {
+  install, enter, leave, log, stale, recover, navigate, redirect, schedule, build,
+  skew: () => recover(null),
+  set layout(v) { layout = v },
   busy: () => busy,
   addBusy: d => { busy += d },
   refresh: () => K.net?.refreshLayout(),
-  refused: (it, tries) => swaps().then(m => m.refused(api, it, tries), () => recover(it).then(() => new Promise(noop))),
+  refused: (it, tries) => swaps().then(m => m.refused(K, it, tries), () => recover(it).then(() => new Promise(noop))),
   closeOverlays: () => K.overlay?.closeAll() ?? 0,
   popOverlay: () => K.overlay?.handlePopState() ?? false,
   get loaded() { return loaded },
   get next() { return newest },
   get cur() { return cur },
-  shared, mounted, mode: MODE, adopt: null,
-  jump: (url, pop, replace) => swaps().then(m => m.save(api, null, url), noop).then(() => (pop ? location.reload() : location[replace ? 'replace' : 'assign'](url))),
+  shared, mounted, mode,
+  jump: (url, pop, replace) => swaps().then(m => m.save(K, null, url), noop).then(() => (pop ? location.reload() : location[replace ? 'replace' : 'assign'](url))),
   update() {
     updating = true
     if (cur) cur.page.update = true
   },
-}
-
-let cur, queued, whole, mounts = [], layout = null, slicing = 0
-
-Object.defineProperties(K, Object.getOwnPropertyDescriptors({
-  log, redirect, schedule, stale,
-  skew: () => recover(null),
-  get cur() { return cur },
-  set layout(v) { layout = v },
-}))
+})
 
 export function schedule(t, k) {
   if (t === undefined) whole = 1
@@ -160,33 +153,19 @@ function off(o, f) {
   }, reportError)
 }
 
-let frames = [], frameReq = 0
-function frame(fn) {
-  frames.push(fn)
-  frameReq ||= requestAnimationFrame(t => {
-    frameReq = 0
-    const f = frames
-    frames = []
-    for (const fn of f) try { fn(t) } catch (e) { reportError(e) }
-  })
-  return () => {
-    const i = frames.indexOf(fn)
-    if (i >= 0) frames.splice(i, 1)
-  }
-}
-
 // Read `firing` now: the generator body runs only after the handler has returned.
 const stream = (name, input, options) => streaming(firing, name, input, options)
 async function* streaming(it, name, input, options) {
-  yield* (await loadActions(it)).runStream(api, it, name, input, options)
+  yield* (await loadActions(it)).runStream(K, it, name, input, options)
 }
 const call = (name, input) => {
   const it = firing
-  return loadActions(it).then(m => m.run(api, it, name, input))
+  return loadActions(it).then(m => m.run(K, it, name, input))
 }
 
 const services = {
-  shared, log, navigate, open, close, confirm, frame, stream,
+  shared, log, navigate, open, close, confirm, stream,
+  get frame() { return K.frame },
   get data() { return reactive(cur?.data) },
   get layout() { return reactive(layout) },
   get params() { return cur?.params },
@@ -211,7 +190,7 @@ function instance(el, factory, w) {
     })
   }
   const a = create(target, () => factory?.(o.scope, { __proto__: services, prop })) ?? {}
-  api.adopt?.(target, el)
+  K.adopt?.(target, el)
   for (const k in a) if (k !== 'mount') target[k] = a[k]
   o.mount = a.mount
   mounted.add(o)
@@ -224,7 +203,7 @@ function store(name, [factory, keys]) {
   const a = create(target, () => factory?.(scope, services)) ?? {}
   for (const k in a) target[k] = a[k]
   if (keys?.length) K.persist ? K.persist(target, name, keys) : DEV && missing('persist', 'persist')
-  api.adopt?.(target, null, name)
+  K.adopt?.(target, null, name)
   return scope
 }
 
@@ -268,7 +247,7 @@ function fire(el, [p, args], e) {
     S.u = u
     firing = f
   }
-  if (build && typeof r?.then === 'function') r.then(null, x => (failed(x) ? swaps().then(m => m.failedImport(api, x, it), () => Promise.reject(x)) : Promise.reject(x)))
+  if (build && typeof r?.then === 'function') r.then(null, x => (failed(x) ? swaps().then(m => m.failedImport(K, x, it), () => Promise.reject(x)) : Promise.reject(x)))
 }
 
 export function leave() {
@@ -310,7 +289,7 @@ export function start(R, applyBlockCss) {
   if (build) self.__pragmaBooted = 1
   if (!snap) return boot(R)
   swaps().then(m => {
-    const after = m.restore(api, snap)
+    const after = m.restore(K, snap)
     boot(R)
     loaded.then(after)
   }, () => boot(R))

@@ -40,13 +40,12 @@ const dirty = el =>
   : checks(el) ? el.checked !== el.defaultChecked
   : el.value !== el.defaultValue
 
-// With `to` the page is being left (on back, location is already the destination): only stores go along.
-export function save(api, it, to) {
-  const u = new URL(to ?? location.href, location.href)
+export function save(api, it, to = location.href) {
+  const u = new URL(to, location.href), here = u.pathname + u.search === location.pathname + location.search
   const s = { v: 1, url: u.pathname + u.search, at: Date.now(), stores: {} }
   for (const n in api.shared) s.stores[n] = plain(api.shared[n])
   const cur = api.cur
-  if (!to && cur) {
+  if (here && cur) {
     s.page = plain(cur.o.target)
     s.comps = {}
     for (const o of api.mounted) if (o !== cur.o && o.el.isConnected && o.el.hasAttribute('data-c')) s.comps[compKey(o.el)] = plain(o.target)

@@ -63,20 +63,15 @@ function stageRouteCss(doc) {
       if (el.hasAttribute('data-pragma-blocks')) {
         el.onload = el.onerror = e => { el.dataset.pragmaCssStatus = e.type }
       } else {
-        blocking.push(new Promise((resolve, reject) => {
-          el.onload = resolve
-          el.onerror = () => reject(new Error(`stylesheet failed to load: ${el.href}`))
-        }))
+        blocking.push(new Promise(resolve => { el.onload = el.onerror = resolve }))
       }
     }
     after ? after.after(el) : head.append(el)
     after = el
     staged.push(el)
   }
-  const ready = Promise.all(blocking)
-  ready.catch(noop)
   return {
-    ready,
+    ready: Promise.all(blocking),
     discard() { for (const el of staged) el.remove() },
     activate() {
       for (const el of head.querySelectorAll(`[${ROUTE_CSS}]:not([data-pragma-pending])`)) el.remove()
@@ -182,12 +177,9 @@ async function go(to, pop, replace) {
   const url = new URL(to, location.href), n = ++seq, t0 = performance.now()
   newTrace()
   const skewed = b => (b && build && b !== build && page.stale(b), page.next)
-  let e, doc, route, pending, css, moved
-  const jump = () => {
-    css?.discard()
-    return n === seq && page.jump(url, pop, replace)
-  }
+  const jump = () => n === seq && page.jump(url, pop, replace)
   if (page.next) return jump()
+  let e, doc, route, pending, css, moved
   try {
     e = await entry(url)
     if (skewed(e?.build)) return jump()
@@ -203,14 +195,11 @@ async function go(to, pop, replace) {
       route = (await R).default
       page.install(route.use)
       await css.ready
-      if (page.next) return jump()
     } else e = null
   } catch (err) {
     if (err.moved) moved = err.moved
-    else {
-      if (!page.next) log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
-      return jump()
-    }
+    else if (page.next) return jump()
+    else log.error('navigation failed', { 'url.path': url.pathname, 'error.message': err.message })
     e = null
   }
   if (n !== seq || !e) {
