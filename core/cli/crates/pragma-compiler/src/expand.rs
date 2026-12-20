@@ -88,7 +88,7 @@ impl<'p> Expander<'p> {
                 _ => content.push(n.clone()),
             }
         }
-        let css = page.css.as_ref().map(|_| crate::hash::css_owner("page", &page.out_name));
+        let css = page.css.as_ref().map(|_| self.p.scope_token("page", &page.out_name));
         let sc = Scope { from: &page.dir, props: None, bound_props: HashMap::new(), script: true, slots: None, css };
         let mut page_nodes = self.expand_nodes(&content, &sc);
         if page.out_name != "_404" {
@@ -502,7 +502,7 @@ impl<'p> Expander<'p> {
         if matches!(root, Node::Element(r) if component_tag(&r.name.to_ascii_lowercase()).is_some()) {
             return Vec::new();
         }
-        let css = comp.css.as_ref().map(|_| crate::hash::css_owner("component", &comp.id));
+        let css = comp.css.as_ref().map(|_| self.p.scope_token("component", &comp.id));
         let inner = Scope { from: &comp.scope, props: Some(&props), bound_props, script: comp.module.is_some(), slots: Some(&slots), css };
         let mut nodes = match root {
             Node::Element(r) if recursive => self.expand_nodes(&[Node::Element(Element { children: Vec::new(), ..r.clone() })], &inner),
@@ -584,7 +584,7 @@ impl<'p> Expander<'p> {
         self.defs.insert(comp.id.clone(), None);
         let Some(root) = self.p.trees[comp.html as usize].iter().find(|n| matches!(n, Node::Element(_))) else { return };
         let (props, slots) = (Props::new(), Slots::new());
-        let css = comp.css.as_ref().map(|_| crate::hash::css_owner("component", &comp.id));
+        let css = comp.css.as_ref().map(|_| self.p.scope_token("component", &comp.id));
         let inner = Scope { from: &comp.scope, props: Some(&props), bound_props: HashMap::new(), script: true, slots: Some(&slots), css };
         let reported = self.diags.len();
         let nodes = self.expand_root(comp, root, &inner);

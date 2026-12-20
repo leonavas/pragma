@@ -377,6 +377,7 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   54.6 kB, brotli 42.1 to 41.9 kB); the rest are elements the styles do target. Computed styles
   of every element (block bodies expanded) and screenshots of all 15 escalei pages are identical. A shorter token value (4 hex) would save about
   0.3 kB gzip and needs an app-wide collision check, so it stays 6.
+  Update (2026-12-20): the check is in. The token is `s` plus the shortest prefix of the same hash that is unique across every owner with CSS in that build (3 hex on starter, example, site and v3chat, so the token is 4 characters). The 6-hex form remains only for an owner that was not in the set. Route JS gzip on v3chat: `/` 64.3 to 64.1 KB, `/c/:id` 100.7 to 100.5 KB. CSS gzip moves with it (`/` 31.5 to 31.3 KB, `/c/:id` 33.3 to 33.0 KB). Site, example and starter JS stay on the same 0.1 KB step.
 - **[firm]** (2026-11-21) Cascade: `reset, tokens, base, components, utilities` layers, then
   component and page CSS outside any layer. Theme classes < utilities < scoped styles, as with
   Tailwind v4 + Svelte. *Why:* in the port about 20 components had to move utilities into their

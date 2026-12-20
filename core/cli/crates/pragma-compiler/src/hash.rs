@@ -31,10 +31,14 @@ pub fn hash8(bytes: &[u8]) -> String {
     short_hash(fnv(bytes))[..8].to_string()
 }
 
-pub fn css_owner(kind: &str, name: &str) -> String {
+pub fn css_owner_hash(kind: &str, name: &str) -> String {
     let mut h = Fnv::new();
     h.write(kind.as_bytes());
     h.write(b":");
     h.write(name.as_bytes());
-    format!("s{}", &short_hash(h.finish())[..6])
+    short_hash(h.finish())
+}
+
+pub fn css_owner(kind: &str, name: &str) -> String {
+    format!("s{}", &css_owner_hash(kind, name)[..6])
 }

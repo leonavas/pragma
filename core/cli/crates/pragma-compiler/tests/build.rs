@@ -664,6 +664,7 @@ fn component_and_page_css_match_only_their_own_markup() {
     let panel = token_after(&html, "<h2 class=\"title\"");
     let page = token_after(&html, "<b class=\"title wide\"");
     assert_ne!(panel, page);
+    assert!(panel.len() < 7 && page.len() < 7, "scope token is a unique hash prefix, not 6 hex: {panel} {page}");
     assert!(html.contains(&format!("<b class=\"title wide\" data-s=\"{page}\">")), "slot content belongs to the page, not to the panel: {html}");
     assert!(html.contains(&format!("class=\"panel wide flex\" data-s=\"{panel} {page}\"")), "the root belongs to the component and, with a class from the caller, to the caller too: {html}");
     assert!(html.contains("<p>text</p>"), "an element no selector can match gets no token: {html}");
