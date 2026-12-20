@@ -1550,6 +1550,25 @@ fn text_interpolation_builds_markers_templates_and_ops() {
     }
 }
 
+#[test]
+fn route_that_only_prints_params_and_query_ships_no_module() {
+    let page = "<h1>Item <b>{params.id}</b></h1>\n<p class=\"text-sm\">Tab: {query.tab} \\{x}</p>";
+    let mixed = "<p>Item {params.id} <b>x</b></p>";
+    let click = format!("<p>{{params.id}}</p>\n{TPL_CLICK}\n<script>\nfunction more() {{}}\n</script>");
+    let t = scratch(&[("routes/shop/[id].html", page), ("routes/mixed/[id].html", mixed), ("routes/click/[id].html", &click)]);
+    let out = t.0.join("dist");
+    let report = build(&BuildOptions { root: t.0.join("app"), out_dir: out.clone(), mode: Mode::Prod }).unwrap_or_else(|d| panic!("{d:#?}"));
+    let js = |pattern: &str| report.pages.iter().find(|p| p.pattern == pattern).unwrap().js_gzip_bytes;
+    assert_eq!(js("/shop/:id"), 0);
+    assert!(js("/mixed/:id") > 0 && js("/click/:id") > 0);
+    let html = fs::read_to_string(out.join("client/shop/[id].html")).unwrap();
+    for want in ["<b data-url-text=\"[&quot;&quot;,1,&quot;&quot;]\"></b>", "<p class=\"text-sm\" data-url-text=\"[&quot;Tab: &quot;,[&quot;tab&quot;],&quot; {x}&quot;]\"></p>", "querySelectorAll('[data-url-text]')"] {
+        assert!(html.contains(want), "missing {want}:\n{html}");
+    }
+    assert!(!html.contains("type=\"module\"") && !html.contains("data-b="), "{html}");
+    assert!(!fs::read_to_string(out.join("client/mixed/[id].html")).unwrap().contains("data-url-text"));
+}
+
 const TPL_CLICK: &str = "<button type=\"button\" @click=\"more\">More</button>";
 const TPL_SCRIPT: &str = "let shown = 1\n\nfunction more() {\n  shown++\n}\n";
 

@@ -558,6 +558,7 @@ struct PageOut<'a> {
     loader: bool,
     ssr: bool,
     server_only: bool,
+    url_text: bool,
     stores: BTreeSet<String>,
     page_classes: BTreeSet<String>,
     is_404: bool,
@@ -899,7 +900,8 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             .cloned();
         let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
         let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
-        let reactive = !server_only && (scan.directive || scripts || loader);
+        let url_text = !server_only && !is_404 && !ssr && !loader && !scripts && !scan.opens && scan.directive && kernel::url_text(&mut exp.body, &bodies, &page.pattern);
+        let reactive = !server_only && !url_text && (scan.directive || scripts || loader);
         let overlays = overlays || scan.opens;
         let described = if reactive {
             Some(kernel::describe(&mut exp.body, &mut bodies))
@@ -909,7 +911,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             }
             None
         };
-        outs.push(PageOut { page, exp, loader, ssr, server_only, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, frame, described });
+        outs.push(PageOut { page, exp, loader, ssr, server_only, url_text, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, frame, described });
     }
     diags.extend(missing_actions.diags());
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
@@ -1399,6 +1401,10 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             None => doc.push_str("</head>\n<body>\n"),
         }
         doc.push_str(body.trim());
+        if o.url_text {
+            doc.push('\n');
+            doc.push_str(kernel::URL_TEXT);
+        }
         doc.push_str("\n</body>\n</html>\n");
         let html_url = format!("/{}.html", o.page.out_name);
         w.write_url(&html_url, doc.as_bytes(), prod);
