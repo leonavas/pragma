@@ -75,6 +75,7 @@ pub fn pulls(p: &Project, o: &PageOut, uses: &Uses, stores: &[(String, PathBuf, 
                 pull
             }),
             "persist.js" => stores.iter().find(|s| s.2).map(|(_, f, _)| whole(file, f, "export persist")),
+            "frame.js" => o.frame.as_ref().map(|f| whole(file, p.origin(f), "import { frame } from 'pragma'")),
             "net.js" => match (&o.page.server, &p.layout_server) {
                 (Some(f), _) if o.loader => Some(whole(file, f, "export load")),
                 (_, Some(f)) => Some(whole(file, f, "layout data")),
