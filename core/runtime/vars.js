@@ -2,8 +2,9 @@ import { B, fail, get } from './dom.js'
 import { cssValue } from './base.js'
 
 function cssVar(el, [, p, , a], s) {
-  const v = cssValue(get(s, p), v => (globalThis.__pragmaDev ? fail(`:--${a} got "${v}": a CSS value cannot contain ; { } or <`) : null))
-  if (el.style.getPropertyValue('--' + a) !== (v ?? '')) v == null ? el.style.removeProperty('--' + a) : el.style.setProperty('--' + a, v)
+  const k = '--' + a, st = el.style
+  const v = cssValue(get(s, p), v => (globalThis.__pragmaDev ? fail(`:${k} got "${v}": a CSS value cannot contain ; { } or <`) : null)) ?? ''
+  if (st.getPropertyValue(k) !== v) st.setProperty(k, v)
 }
 
 export default function install() {

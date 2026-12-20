@@ -1,38 +1,35 @@
-import { MAIN, KEY, PRAGMA, sameKind } from './contract.js'
+import { MAIN, sameKind } from './base.js'
 
-const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded', REPLAY_MS = 90e3
-const FIELDS = 'input:not([type=password]):not([type=file]):not([type=hidden]), textarea, select'
+const d = document, loc = location, ss = sessionStorage, esc = CSS.escape, now = Date.now, on = addEventListener
+const qsa = (s, r = d) => r.querySelectorAll(s)
+const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded'
+const FIELDS = 'input:not([type=password],[type=file],[type=hidden]),textarea,select'
+const path = u => u.pathname + u.search
 
 function field(t, k) {
-  const d = Object.getOwnPropertyDescriptor(t, k)
-  return d && 'value' in d && typeof d.value !== 'function' ? d : null
+  const o = Object.getOwnPropertyDescriptor(t, k)
+  return o && 'value' in o && typeof o.value !== 'function' ? o : null
 }
 
 function plain(t) {
   const o = {}
-  for (const k of Object.keys(t)) {
-    const d = field(t, k)
-    if (d) o[k] = d.value
+  for (const k in t) {
+    const p = field(t, k)
+    if (p) o[k] = p.value
   }
   return o
 }
 
 function compKey(el) {
-  const name = el.getAttribute('data-c'), scope = el.parentElement?.closest(`[${KEY}]`)
-  let i = 0
-  for (const x of (scope ?? document).querySelectorAll(`[data-c="${CSS.escape(name)}"]`)) {
-    if (x === el) break
-    i++
-  }
-  return `${name}@${scope?.getAttribute(KEY) ?? ''}#${i}`
+  const name = el.dataset.c, scope = el.parentElement?.closest('[data-key]')
+  return `${name}@${scope?.dataset.key ?? ''}#${[...qsa(`[data-c="${esc(name)}"]`, scope ?? d)].indexOf(el)}`
 }
 function elKey(el) {
-  if (el.id) return ['#' + CSS.escape(el.id), 0]
-  const b = el.getAttribute('data-b')
-  const sel = b ? `[data-b="${CSS.escape(b)}"]` : el.localName + (el.name ? `[name="${CSS.escape(el.name)}"]` : '')
-  return [sel, [...document.querySelectorAll(sel)].indexOf(el)]
+  if (el.id) return ['#' + esc(el.id), 0]
+  const b = el.dataset.b, sel = b ? `[data-b="${esc(b)}"]` : el.localName + (el.name ? `[name="${esc(el.name)}"]` : '')
+  return [sel, [...qsa(sel)].indexOf(el)]
 }
-const find = ([sel, i]) => document.querySelectorAll(sel)[i] ?? null
+const find = ([sel, i]) => qsa(sel)[i] ?? null
 
 const checks = el => el.type === 'checkbox' || el.type === 'radio'
 const dirty = el =>
@@ -40,56 +37,53 @@ const dirty = el =>
   : checks(el) ? el.checked !== el.defaultChecked
   : el.value !== el.defaultValue
 
-export function save(api, it, to = location.href) {
-  const u = new URL(to, location.href), here = u.pathname + u.search === location.pathname + location.search
-  const s = { v: 1, url: u.pathname + u.search, at: Date.now(), stores: {} }
+export function save(api, it, to = loc.href) {
+  const url = path(new URL(to, loc.href)), s = { v: 1, url, at: now(), stores: {} }
   for (const n in api.shared) s.stores[n] = plain(api.shared[n])
   const cur = api.cur
-  if (here && cur) {
+  if (url === path(loc) && cur) {
     s.page = plain(cur.o.target)
     s.comps = {}
-    for (const o of api.mounted) if (o !== cur.o && o.el.isConnected && o.el.hasAttribute('data-c')) s.comps[compKey(o.el)] = plain(o.target)
+    for (const o of api.mounted) if (o !== cur.o && o.el.isConnected && o.el.dataset.c) s.comps[compKey(o.el)] = plain(o.target)
     s.fields = []
-    for (const el of document.querySelectorAll(FIELDS)) if (dirty(el)) s.fields.push([elKey(el), checks(el) ? el.checked : el.value])
-    const f = document.activeElement
-    if (f && f !== document.body) s.focus = [elKey(f), f.selectionStart ?? null, f.selectionEnd ?? null]
+    for (const el of qsa(FIELDS)) if (dirty(el)) s.fields.push([elKey(el), checks(el) ? el.checked : el.value])
+    const f = d.activeElement
+    if (f && f !== d.body) s.focus = [elKey(f), f.selectionStart ?? null, f.selectionEnd ?? null]
     s.scroll = [scrollX, scrollY]
     const e = it?.e
     if (e && it.el.isConnected) s.replay = { el: elKey(it.el), type: e.type, key: e.key, code: e.code, mods: [e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] }
   }
-  try { sessionStorage.setItem(SWAP, JSON.stringify(s)) } catch {}
+  try { ss.setItem(SWAP, JSON.stringify(s)) } catch {}
 }
 
 export function reload(api, it, force) {
   const to = api.next
   try {
-    const g = JSON.parse(sessionStorage.getItem(GUARD))
-    if (!force && g && (g.to === to || Date.now() - g.at < 30e3)) return notice(api), false
-    sessionStorage.setItem(GUARD, JSON.stringify({ to, at: Date.now() }))
+    const g = JSON.parse(ss.getItem(GUARD))
+    if (!force && g && (g.to === to || now() - g.at < 30e3)) return notice(api), false
+    ss.setItem(GUARD, JSON.stringify({ to, at: now() }))
   } catch {
     if (!force) return notice(api), false
   }
   save(api, it)
-  location.reload()
+  loc.reload()
   return true
 }
 
 export function restore(api, snap) {
   api.adopt = (target, el, store) => {
-    const saved = store ? snap.stores?.[store] : el.matches(MAIN) ? snap.page : el.hasAttribute('data-c') ? snap.comps?.[compKey(el)] : null
+    const saved = store ? snap.stores?.[store] : el.matches(MAIN) ? snap.page : el.dataset.c ? snap.comps?.[compKey(el)] : null
     if (!saved) return
     for (const k in saved) {
-      const d = field(target, k)
-      if (d && sameKind(d.value, saved[k])) target[k] = saved[k]
+      const p = field(target, k)
+      if (p && sameKind(p.value, saved[k])) target[k] = saved[k]
     }
   }
   return () => requestAnimationFrame(() => {
     api.adopt = null
     for (const [k, v] of snap.fields ?? []) {
       const el = find(k)
-      if (!el) continue
-      if (typeof v === 'boolean') el.checked = v
-      else el.value = v
+      if (el) typeof v === 'boolean' ? (el.checked = v) : (el.value = v)
     }
     if (snap.focus) {
       const [k, a, b] = snap.focus, el = find(k)
@@ -97,25 +91,21 @@ export function restore(api, snap) {
       if (a != null) try { el?.setSelectionRange(a, b) } catch {}
     }
     if (snap.scroll) scrollTo(...snap.scroll)
-    replay(snap)
+    const r = snap.replay
+    if (!r || now() - snap.at > 90e3) return
+    const el = find(r.el)
+    if (!el || el.disabled) return
+    const [shiftKey, ctrlKey, altKey, metaKey] = r.mods
+    if (r.type === 'submit') el.requestSubmit?.()
+    else if (r.type === 'click') el.click()
+    else if (r.type === 'keydown' || r.type === 'keyup') el.dispatchEvent(new KeyboardEvent(r.type, { key: r.key, code: r.code, shiftKey, ctrlKey, altKey, metaKey, bubbles: true, cancelable: true }))
   })
 }
 
-function replay(snap) {
-  const r = snap.replay
-  if (!r || Date.now() - snap.at > REPLAY_MS) return
-  const el = find(r.el)
-  if (!el || el.disabled) return
-  const [shiftKey, ctrlKey, altKey, metaKey] = r.mods
-  if (r.type === 'submit') el.requestSubmit?.()
-  else if (r.type === 'click') el.click()
-  else if (r.type === 'keydown' || r.type === 'keyup') el.dispatchEvent(new KeyboardEvent(r.type, { key: r.key, code: r.code, shiftKey, ctrlKey, altKey, metaKey, bubbles: true, cancelable: true }))
-}
-
-let shown = false
-export function notice(api) {
+let shown = 0
+function notice(api) {
   if (api.mode === 'off' || shown) return
-  shown = true
+  shown = 1
   api.update()
   dispatchEvent(new CustomEvent('pragma:update', { detail: { build: api.next, reload: () => reload(api, null, true) } }))
   if (api.mode === 'popup') popup(api)
@@ -127,76 +117,45 @@ const TEXT = {
   en: ['A new version is available', 'Reload', 'Reloading…', 'Dismiss', 'Your text stays here'],
 }
 
-const U = '[data-pragma-update]'
-const CSS_TEXT = `${U}{--bg:#17171a;--fg:#f4f4f5;--muted:#a1a1aa;--line:rgb(255 255 255/.1);--accent:#5eead4;--out:cubic-bezier(.16,1,.3,1);position:fixed;z-index:2147483647;inset:auto 16px max(16px,env(safe-area-inset-bottom)) auto;max-width:calc(100vw - 32px);box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:12px;background:var(--bg);color:var(--fg);font:500 14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:inset 0 0 0 1px var(--line),0 14px 34px -12px rgb(0 0 0/.5),0 2px 6px rgb(0 0 0/.16);transition:opacity .24s var(--out),translate .44s var(--out),scale .44s var(--out),filter .44s var(--out)}
-@starting-style{${U}{opacity:0;translate:0 14px;scale:.97;filter:blur(4px)}}
-${U}[data-leaving]{opacity:0;translate:0 8px;scale:.98;transition-duration:.16s;transition-timing-function:cubic-bezier(.4,0,1,1)}
-${U} .pragma-u-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent)}
-${U} .pragma-u-say{min-width:0;padding-inline-end:2px;text-wrap:pretty}
-${U} button{all:unset;box-sizing:border-box;cursor:pointer;border-radius:8px;transition:background-color .15s,color .15s,scale .1s}
-${U} button:active{scale:.97}
-${U} button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-${U} .pragma-u-act{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;background:var(--fg);color:var(--bg);font-weight:600;white-space:nowrap}
-${U} .pragma-u-act:hover{background:#fff}
-${U} .pragma-u-act[aria-busy="true"]{cursor:progress;background:rgb(244 244 245/.85)}
-${U} .pragma-u-spin{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:pragma-spin .7s linear infinite}
-${U} .pragma-u-x{display:grid;place-items:center;width:30px;height:30px;color:var(--muted)}
-${U} .pragma-u-x:hover{color:var(--fg);background:rgb(255 255 255/.08)}
-${U} [hidden]{display:none!important}
-@keyframes pragma-spin{to{rotate:1turn}}
-@media (prefers-reduced-motion:reduce){${U}{transition:opacity .2s}@starting-style{${U}{opacity:0;translate:none;scale:none;filter:none}}${U}[data-leaving]{translate:none;scale:none}${U} .pragma-u-spin{animation-duration:1.6s}}`
-
-const X = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>'
+const CSS_TEXT = '${--o:cubic-bezier(.16,1,.3,1);position:fixed;z-index:2147483647;right:16px;bottom:max(16px,env(safe-area-inset-bottom));max-width:calc(100vw - 32px);box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:12px;background:#17171a;color:#f4f4f5;font:500 14px/1.35 system-ui,sans-serif;box-shadow:inset 0 0 0 1px #ffffff1a,0 14px 34px -12px #0008,0 2px 6px #00000029;transition:opacity .24s var(--o),translate .44s var(--o),scale .44s var(--o),filter .44s var(--o)}@starting-style{${opacity:0;translate:0 14px;scale:.97;filter:blur(4px)}}$[data-leaving]{opacity:0;translate:0 8px;scale:.98;transition:.16s cubic-bezier(.4,0,1,1)}$>i,$ b{border-radius:50%}$>i{flex:none;width:8px;height:8px;background:#5eead4}$>span{min-width:0;padding-inline-end:2px;text-wrap:pretty}$ button{all:unset;box-sizing:border-box;cursor:pointer;border-radius:8px;transition:background-color .15s,color .15s,scale .1s}$ button:active{scale:.97}$ button:focus-visible{outline:2px solid #5eead4;outline-offset:2px}$ .a{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;background:#f4f4f5;color:#17171a;font-weight:600;white-space:nowrap}$ .a:hover{background:#fff}$ .a[aria-busy=true]{cursor:progress;background:#f4f4f5d9}$ b{width:12px;height:12px;border:2px solid;border-right-color:#0000;animation:ps .7s linear infinite}$ .x{display:grid;place-items:center;width:30px;height:30px;color:#a1a1aa}$ .x:hover{color:#f4f4f5;background:#ffffff14}$ [hidden]{display:none!important}@keyframes ps{to{rotate:1turn}}@media(prefers-reduced-motion:reduce){${transition:opacity .2s}@starting-style{${opacity:0;translate:none;scale:none;filter:none}}$[data-leaving]{translate:none;scale:none}$ b{animation-duration:1.6s}}'
 
 function popup(api) {
-  const [say, act, busy, dismiss, kept] = TEXT[document.documentElement.lang.slice(0, 2).toLowerCase()] ?? TEXT.en
-  if (!document.querySelector('style[data-pragma-update-css]')) {
-    const css = document.createElement('style')
-    css.setAttribute('data-pragma-update-css', '')
-    css.textContent = CSS_TEXT
-    document.head.append(css)
-  }
-  const box = document.createElement('div')
-  box.setAttribute('data-pragma-update', '')
-  box.setAttribute('role', 'region')
-  box.setAttribute('aria-label', say)
-  box.innerHTML = '<span class="pragma-u-dot" aria-hidden="true"></span><span class="pragma-u-say" role="status"></span><button type="button" class="pragma-u-act"></button><button type="button" class="pragma-u-x"></button>'
+  const [say, act, busy, dismiss, kept] = TEXT[d.documentElement.lang.slice(0, 2).toLowerCase()] ?? TEXT.en
+  d.head.append(Object.assign(d.createElement('style'), { textContent: CSS_TEXT.replaceAll('$', '[data-pragma-update]') }))
+  const box = Object.assign(d.createElement('div'), { role: 'region', ariaLabel: say })
+  box.dataset.pragmaUpdate = ''
+  box.innerHTML = `<i aria-hidden=true></i><span role=status></span><button type=button class=a>${act}</button><button type=button class=x aria-label="${dismiss}"><svg width=14 height=14 viewBox="0 0 14 14" aria-hidden=true><path d="M3 3l8 8m0-8-8 8" stroke=currentColor stroke-width=1.75 stroke-linecap=round /></svg></button>`
   const [, text, go, x] = box.children
-  go.textContent = act
-  x.setAttribute('aria-label', dismiss)
-  x.innerHTML = X
   const leave = () => {
-    box.setAttribute('data-leaving', '')
+    box.dataset.leaving = ''
     box.addEventListener('transitionend', () => box.remove(), { once: true })
     setTimeout(() => box.remove(), 300)
   }
   go.onclick = () => {
-    go.setAttribute('aria-busy', 'true')
-    go.innerHTML = `<span class="pragma-u-spin" aria-hidden="true"></span>${busy}`
+    go.ariaBusy = 'true'
+    go.innerHTML = `<b aria-hidden=true></b>${busy}`
     x.hidden = true
     text.textContent = kept
     reload(api, null, true)
   }
   x.onclick = leave
   box.addEventListener('keydown', e => e.key === 'Escape' && leave())
-  document.body.append(box)
+  d.body.append(box)
   // The live region exists before its text, so screen readers announce it.
   requestAnimationFrame(() => { text.textContent = say })
 }
 
 const noop = () => {}
 const differs = (api, b) => b && b !== api.build
-const latest = () => fetch(PRAGMA + 'build.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => j?.build ?? null, () => null)
+const latest = () => fetch('/_pragma/build.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : 0)).then(j => j?.build ?? null, () => null)
 const StaleError = () => Object.assign(new Error('pragma: the app was updated; reload to continue'), { name: 'StaleError', code: 'stale' })
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const PROBES = [0, 1e3, 2e3, 4e3, 8e3, 15e3, 15e3], AGAIN = {}
-const chunkOf = e => e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
-const failed = e => /dynamically imported module|importing a module script failed/i.test(e?.message ?? '')
-const lost = e => failed(e?.reason)
-const calm = api => !api.busy() && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('video, audio')].some(m => !m.paused)
+const lost = e => /dynamically imported module|importing a module script failed/i.test(e?.reason?.message ?? '')
+const calm = api => !api.busy() && !d.querySelector('dialog[open]') && ![...qsa('video,audio')].some(m => !m.paused)
 
 async function newer(api, e) {
-  const url = chunkOf(e)
+  const url = e?.message?.match(/https?:\/\/\S+?\.js/)?.[0]
   for (const ms of PROBES) {
     await wait(ms)
     const b = await latest()
@@ -236,28 +195,28 @@ export async function failedImport(api, x, it) {
   api.recover(it)
 }
 
-let watching = false
+let watching = 0, inited = 0, hidden = 0
 export function watch(api) {
   if (watching) return
-  watching = true
+  watching = 1
   const low = e => lost(e) || notice(api)
-  addEventListener('error', low)
-  addEventListener('unhandledrejection', low)
+  on('error', low)
+  on('unhandledrejection', low)
 }
 
-let inited = false, hidden = 0
 export function init(api) {
   if (inited || !api.build) return
-  inited = true
-  addEventListener('unhandledrejection', e => lost(e) && latest().then(b => differs(api, b) && (api.stale(b), api.recover(null))))
+  inited = 1
+  on('unhandledrejection', e => lost(e) && latest().then(b => differs(api, b) && (api.stale(b), api.recover(null))))
+  const isHidden = () => d.visibilityState === 'hidden'
   const arm = () => {
     clearTimeout(hidden)
-    if (document.visibilityState !== 'hidden') return
+    if (!isHidden()) return
     hidden = setTimeout(async () => {
       api.stale(api.next ?? (await latest()))
-      if (api.next && document.visibilityState === 'hidden' && calm(api)) api.recover(null)
+      if (api.next && isHidden() && calm(api)) api.recover(null)
     }, 60e3)
   }
-  addEventListener('visibilitychange', arm)
-  if (document.visibilityState === 'hidden') arm()
+  on('visibilitychange', arm)
+  if (isHidden()) arm()
 }
