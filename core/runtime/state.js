@@ -13,8 +13,9 @@ function track(t, k) {
   if (reader === null || typeof k === 'symbol') return
   let m = reads.get(t)
   if (!m) reads.set(t, (m = new Map()))
-  const s = m.get(k)
-  s ? s.add(reader) : m.set(k, new Set([reader]))
+  let s = m.get(k)
+  if (!s) m.set(k, (s = new Set()))
+  s.add(reader)
 }
 
 const handler = {

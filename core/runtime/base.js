@@ -28,8 +28,8 @@ export function matchPattern(pattern, path) {
 export function coerce(v, d) {
   if (v === undefined) return d
   switch (typeof d) {
-    case 'number': return typeof v === 'number' ? v : v === '' ? d : Number(v)
-    case 'boolean': return v === true || v === '' || v === 'true' ? true : v === false || v === 'false' ? false : Boolean(v)
+    case 'number': return v === '' ? d : Number(v)
+    case 'boolean': return v === '' || (v !== 'false' && Boolean(v))
     case 'string': return v == null ? d : String(v)
     default: return v
   }

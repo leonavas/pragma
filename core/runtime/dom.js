@@ -16,12 +16,11 @@ export const missing = (what, file) => (DEV ? fail(`${what} needs ${file}.js (bu
 const no = (t, d, s, last, id) => [t, false, id]
 
 export const H = {
-  on() {}, enter: (el, s) => s, remove() {}, reveal() {},
   branch: DEV ? (t, d, s, last, id) => (missing('<if>', 'branch'), [t, false, id]) : no,
   list: DEV ? (t, d, s, last, id) => (missing('<for>', 'list'), [t, false, id]) : no,
   made() {}, drop: n => { H.remove(n); n.remove() }, stay() {}, done() {},
-  self: () => (DEV ? missing('data-self', 'self') : undefined), depth() {},
-  input() {}, whole() {}, flushed() {},
+  self: DEV ? () => missing('data-self', 'self') : undefined,
+  input() {}, flushed() {},
 }
 
 export const T = [null, null]
@@ -46,50 +45,35 @@ export function fill(s, t) {
 const set = (el, a, v) => el.getAttribute(a) !== v && (v == null ? el.removeAttribute(a) : el.setAttribute(a, v))
 
 function marks(el) {
-  let m = el[MK]
-  if (!m) {
-    m = el[MK] = []
-    for (let n = el.firstChild; n; n = n.nextSibling) {
-      if (n.nodeType !== 8 || n.data !== '{') continue
-      let t = n.nextSibling
-      if (t?.nodeType !== 3) n.after((t = document.createTextNode('')))
-      m.push(t)
-    }
+  const m = []
+  for (let n = el.firstChild; n; n = n.nextSibling) {
+    if (n.nodeType !== 8 || n.data !== '{') continue
+    if (n.nextSibling?.nodeType !== 3) n.after('')
+    m.push(n.nextSibling)
   }
   return m
 }
 
 export function bind(el, b, s) {
   const [t, p, n, a] = b
-  let v
-  switch (t) {
-    case 0:
-      v = fill(s, p)
-      if (el.textContent !== v) el.textContent = v
-      break
-    case 4:
-      set(el, a, fill(s, p))
-      break
-    case 5: {
-      const m = marks(el)[n]
-      v = str(get(s, p))
-      if (m && m.data !== v) m.data = v
-      break
-    }
-    case 2:
-      v = get(s, p)
-      set(el, a, v === false || v == null ? null : v === true ? '' : String(v))
-      // After user input the attribute no longer drives checked/selected: set the property too.
-      if ((a === 'checked' || a === 'selected') && el[a] !== (v != null && v !== false)) el[a] = v != null && v !== false
-      break
-    case 1:
-    case 3:
-      v = !get(s, p) === !!n
-      if (t === 1) el.hasAttribute('hidden') === v && el.toggleAttribute('hidden', !v)
-      else if (el.classList.contains(a) !== v) el.classList.toggle(a, v)
-      break
-    default:
-      B[t] ? B[t](el, b, s) : DEV && missing(`binding kind ${t}`, t === 6 ? 'vars' : 'model')
+  if (t === 0 || t === 5) {
+    const node = t === 5 ? (el[MK] ??= marks(el))[n] : el
+    const v = t === 5 ? str(get(s, p)) : fill(s, p)
+    if (node && node.textContent !== v) node.textContent = v
+  } else if (t === 4) {
+    set(el, a, fill(s, p))
+  } else if (t === 2) {
+    const v = get(s, p), present = v != null && v !== false
+    set(el, a, !present ? null : v === true ? '' : String(v))
+    // After user input the attribute no longer drives checked/selected: set the property too.
+    if ((a === 'checked' || a === 'selected') && el[a] !== present) el[a] = present
+  } else if (t === 1 || t === 3) {
+    const v = !get(s, p) === !!n
+    if (t === 1) el.toggleAttribute('hidden', !v)
+    else el.classList.toggle(a, v)
+  } else {
+    if (DEV && !B[t]) missing(`binding kind ${t}`, t === 6 ? 'vars' : 'model')
+    B[t]?.(el, b, s)
   }
 }
 
@@ -97,7 +81,7 @@ const closed = el => !el[OPENED] && (el.localName === 'dialog' ? !el.open : el.h
 export function reveal(el) {
   if (el[OPENED]) return
   el[OPENED] = 1
-  H.reveal(el[OWN])
+  H.reveal?.(el[OWN])
 }
 
 function own(el, s, n, dp) {
@@ -129,8 +113,8 @@ export function visit(el, s0) {
     s = Object.assign({ __proto__: s }, w)
   }
   if (d.self) {
-    H.depth(1, el)
-    if (!el.firstChild) H.self(el, d)
+    H.depth?.(1, el)
+    if (!el.firstChild) H.self?.(el, d)
   }
   if (d.x === 1) outer.push(s)
   if (d.x) {
@@ -171,7 +155,7 @@ export function visit(el, s0) {
     readBy(null)
   }
   if (d.x === 1) outer.length = n0
-  if (d.self) H.depth(-1, el)
+  if (d.self) H.depth?.(-1, el)
 }
 
 function settle() {
@@ -186,7 +170,7 @@ export function render(el, s) {
   ctx.deep = 0
   ctx.focus = null
   forgetReads()
-  H.whole()
+  H.whole?.()
   try { visit(el, s) } finally { readBy(null) }
   settle()
 }
