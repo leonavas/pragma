@@ -27,7 +27,7 @@ use pragma_diag::{Diagnostic, Severity};
 use pragma_jslint::script::{self, ScriptInfo, ScriptKind};
 use pragma_css::scope::owner_selector;
 use directive::is_ident_char;
-use hash::{Fnv, css_owner, fnv, hash8, short_hash};
+use hash::{Fnv, fnv, hash8, short_hash};
 use project::{Page, Project, rel_str};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -127,14 +127,28 @@ fn spellings(attr: &str, value: &str) -> Vec<String> {
     vec![format!("[{attr}=\"{value}\"]"), format!("[{attr}='{value}']"), format!("[{attr}={value}]")]
 }
 
-fn scope_component_css(css: &str, name: &str, id: &str) -> String {
+fn scope_component_css(css: &str, name: &str, id: &str, token: &str) -> String {
     let to = format!("[data-c=\"{id}\"]");
     let css = if name == id { css.to_string() } else { spellings("data-c", name).iter().fold(css.to_string(), |out, from| out.replace(from.as_str(), &to)) };
-    pragma_css::scope::scope(&css, &owner_selector(&css_owner("component", id)), &spellings("data-c", id))
+    pragma_css::scope::scope(&css, &owner_selector(token), &spellings("data-c", id))
 }
 
-fn scope_page_css(css: &str, page: &str) -> String {
-    pragma_css::scope::scope(css, &owner_selector(&css_owner("page", page)), &spellings("data-page", page))
+fn scope_page_css(css: &str, page: &str, token: &str) -> String {
+    pragma_css::scope::scope(css, &owner_selector(token), &spellings("data-page", page))
+}
+
+fn css_has_scope(css: &str, scope: &str) -> bool {
+    for (needle, quoted) in [(format!("~=\"{scope}\""), true), (format!("~={scope}"), false)] {
+        let mut from = 0;
+        while let Some(i) = css[from..].find(&needle) {
+            let end = from + i + needle.len();
+            if quoted || css[end..].chars().next().is_none_or(|c| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+                return true;
+            }
+            from = end;
+        }
+    }
+    false
 }
 
 fn sort_diags(mut d: Vec<Diagnostic>) -> Vec<Diagnostic> {
@@ -736,7 +750,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         {
             css_comment(f, &css, diags);
             validate::css_classes(&css, &mut project_classes);
-            comp_css.insert(c.dir.clone(), scope_component_css(&css, &c.name, &c.id));
+            comp_css.insert(c.dir.clone(), scope_component_css(&css, &c.name, &c.id, &p.scope_token("component", &c.id)));
         }
     }
     let mut page_css: HashMap<PathBuf, String> = HashMap::new();
@@ -744,13 +758,13 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         if let Some(css) = p.read(f) {
             css_comment(f, &css, diags);
             validate::css_classes(&css, &mut project_classes);
-            page_css.insert(f.clone(), scope_page_css(&css, page));
+            page_css.insert(f.clone(), scope_page_css(&css, page, &p.scope_token("page", page)));
         }
     }
     let owned: owners::Owned = p
         .all_components()
-        .filter_map(|c| comp_css.get(&c.dir).map(|css| (css_owner("component", &c.id), pragma_css::prune::own_selectors(css))))
-        .chain(p.all_pages().filter_map(|pg| pg.css.as_ref().and_then(|f| page_css.get(f)).map(|css| (css_owner("page", &pg.out_name), pragma_css::prune::own_selectors(css)))))
+        .filter_map(|c| comp_css.get(&c.dir).map(|css| (p.scope_token("component", &c.id), pragma_css::prune::own_selectors(css))))
+        .chain(p.all_pages().filter_map(|pg| pg.css.as_ref().and_then(|f| page_css.get(f)).map(|css| (p.scope_token("page", &pg.out_name), pragma_css::prune::own_selectors(css)))))
         .collect();
     let scoped_owners = p
         .all_components()
@@ -943,17 +957,17 @@ struct PaintCss<'a> {
 }
 
 // One range keeps the cascade: in-between paint rules get a temporary copy in the critical CSS.
-fn split_paint_css<'a>(rc: &'a RouteCss, o: &PageOut<'_>, nodes: &[html::Node]) -> Option<PaintCss<'a>> {
+fn split_paint_css<'a>(p: &Project, rc: &'a RouteCss, o: &PageOut<'_>, nodes: &[html::Node]) -> Option<PaintCss<'a>> {
     let src = rc.src.as_deref()?;
     if src.contains("@namespace") || !can_inline_sheet(src) {
         return None;
     }
-    let mut absent: HashSet<String> = o.exp.components.values().map(|c| css_owner("component", &c.id)).collect();
+    let mut absent: HashSet<String> = o.exp.components.values().map(|c| p.scope_token("component", &c.id)).collect();
     owners::visit_scopes(nodes, &mut |s| { absent.remove(s); });
     let ranges = pragma_css::prune::paint_ranges(src, &absent);
     let first = ranges.iter().position(|r| r.0)?;
     let last = ranges.iter().rposition(|r| r.0)?;
-    absent.retain(|scope| ranges.iter().any(|(late, css)| *late && css.contains(scope.as_str())));
+    absent.retain(|scope| ranges.iter().any(|(late, css)| *late && css_has_scope(css, scope)));
     let blocks = owners::blocks_using(&o.bodies, &absent);
     if blocks.is_empty() {
         return None;
@@ -1174,7 +1188,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         owners::painted_markup(&body_nodes, &mut painted);
         // SSR may replace block bodies per request: split only prebuilt documents.
         let split = if split_shared && entry.is_some() && !o.ssr && parse_errors.is_empty() && shared_css_gz + rc.gz > INLINE_CSS_BUDGET {
-            split_paint_css(rc, o, &body_nodes)
+            split_paint_css(&p, rc, o, &body_nodes)
         } else {
             None
         };

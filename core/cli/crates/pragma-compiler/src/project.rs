@@ -2,7 +2,7 @@ use crate::directive;
 use pragma_jslint::legacy;
 use crate::html::{self, Node, Pos};
 use pragma_diag::Diagnostic;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -63,6 +63,7 @@ pub struct Project {
     pub public_files: Vec<PathBuf>,
     pub framework: PathBuf,
     pub diags: Vec<Diagnostic>,
+    pub scope_tokens: BTreeMap<String, String>,
 }
 
 pub fn rel_str(p: &Path) -> String {
@@ -218,6 +219,7 @@ impl Project {
             public_files: Vec::new(),
             framework: PathBuf::from(if !root.join(".pragma/page.js").is_file() && root.join(legacy::DIR).join("page.js").is_file() { legacy::DIR } else { ".pragma" }),
             diags: Vec::new(),
+            scope_tokens: BTreeMap::new(),
         };
         p.load_config();
         let mut all = Vec::new();
@@ -238,7 +240,35 @@ impl Project {
         p.discover_components(&all);
         p.discover_routes(&all);
         p.discover_stores(&all);
+        p.assign_scope_tokens();
         p
+    }
+
+    fn assign_scope_tokens(&mut self) {
+        let mut owners: BTreeSet<(String, String)> = BTreeSet::new();
+        for c in self.all_components() {
+            if c.css.is_some() {
+                owners.insert(("component".into(), c.id.clone()));
+            }
+        }
+        for pg in self.all_pages() {
+            if pg.css.is_some() {
+                owners.insert(("page".into(), pg.out_name.clone()));
+            }
+        }
+        let owners: Vec<(String, String)> = owners.into_iter().collect();
+        let hashes: Vec<String> = owners.iter().map(|(k, n)| crate::hash::css_owner_hash(k, n)).collect();
+        let len = scope_prefix_len(&hashes);
+        self.scope_tokens = owners
+            .into_iter()
+            .zip(hashes)
+            .map(|((k, n), h)| (format!("{k}\0{n}"), format!("s{}", &h[..len])))
+            .collect();
+    }
+
+    pub fn scope_token(&self, kind: &str, name: &str) -> String {
+        let key = format!("{kind}\0{name}");
+        self.scope_tokens.get(&key).cloned().unwrap_or_else(|| crate::hash::css_owner(kind, name))
     }
 
     fn load_config(&mut self) {
@@ -511,6 +541,21 @@ impl Project {
     pub fn all_components(&self) -> impl Iterator<Item = &Component> {
         self.components.values().flat_map(|m| m.values())
     }
+}
+
+fn scope_prefix_len(hashes: &[String]) -> usize {
+    if hashes.is_empty() {
+        return 1;
+    }
+    let mut len = 1;
+    while len < hashes[0].len() {
+        let mut seen = BTreeSet::new();
+        if hashes.iter().all(|h| seen.insert(&h[..len])) {
+            return len;
+        }
+        len += 1;
+    }
+    hashes[0].len()
 }
 
 pub fn route_order(a: &str, b: &str) -> std::cmp::Ordering {
