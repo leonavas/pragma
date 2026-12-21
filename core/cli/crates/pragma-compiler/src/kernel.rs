@@ -428,7 +428,7 @@ fn tpl(v: &str) -> Value {
         match part {
             directive::Part::Text(t) => {
                 let Some(Value::String(last)) = out.last_mut() else { unreachable!() };
-                last.push_str(&t);
+                last.push_str(&crate::html::decode_entities(&t));
             }
             directive::Part::Path(p) => {
                 out.push(path(&p));
@@ -603,6 +603,7 @@ pub struct Entry {
 pub struct EntryInput<'a> {
     pub framework: &'a Path,
     pub pattern: &'a str,
+    pub title: Option<&'a str>,
     pub loader: bool,
     pub ssr: bool,
     pub layout: bool,
@@ -644,6 +645,9 @@ impl Entry {
         }
         let mut r = String::from("const R = {\n");
         r.push_str(&format!("  pattern: {},\n", Value::String(i.pattern.to_string())));
+        if let Some(t) = i.title {
+            r.push_str(&format!("  title: {},\n", tpl(t)));
+        }
         for (on, k) in [(i.loader, "loader"), (i.ssr, "ssr"), (i.layout, "layout"), (i.overlays, "overlays"), (i.actions, "actions")] {
             if on {
                 r.push_str(&format!("  {k}: 1,\n"));

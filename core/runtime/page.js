@@ -1,4 +1,4 @@
-import { H, K, D, S as SCOPE, render, update, useTables, get, ctx, missing, DEV } from './dom.js'
+import { H, K, D, S as SCOPE, render, update, useTables, get, fill, ctx, missing, DEV } from './dom.js'
 import { reactive, readers, create, rollback, S } from './state.js'
 import { MAIN, coerce, isPlain, matchPattern, readonlyViews } from './base.js'
 
@@ -266,6 +266,7 @@ export function enter(R, url, doc, pending) {
   if (R.actions) idle(quiet(actions))
   const p = (cur = { route: R, url, params: matchPattern(R.pattern, url.pathname) ?? {}, query: Object.fromEntries(url.searchParams), page: reactive({ loading: false, error: null, stale: Boolean(newest), update: updating }) })
   const done = R.loader ? K.net.loadData(p, doc, pending) : Promise.resolve()
+  if (R.title) done.then(() => { if (cur === p) try { document.title = fill({ data: p.data, params: p.params, query: p.query }, R.title) } catch {} }, noop)
   p.o = instance(document.querySelector(MAIN), R.page, null)
   whole = 1
   flush()

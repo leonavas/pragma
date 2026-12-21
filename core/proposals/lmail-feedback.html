@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposta: ajustes no Pragma a partir do Lmail</title>
+<style>
+  :root { color-scheme: light dark; --muted: light-dark(#5c5c5c, #a3a3a3); --line: #8884; --ok: #1e7a46; --no: #b03024; --maybe: #8a6100; }
+  body { font: 16px/1.55 system-ui, sans-serif; max-width: 860px; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.7rem; margin-bottom: .25rem; }
+  h2 { margin-top: 2.5rem; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+  h3 { margin: 1.75rem 0 .4rem; }
+  .sub { color: var(--muted); margin-top: 0; }
+  code { font: .9em ui-monospace, monospace; background: #8882; padding: .1em .35em; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+  .tag { font-size: .75rem; font-weight: 700; padding: .1rem .45rem; border-radius: 4px; color: #fff; white-space: nowrap; }
+  .ok { background: var(--ok); } .no { background: var(--no); } .maybe { background: var(--maybe); }
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: .25rem 1rem; margin: 1rem 0; }
+  li { margin: .25rem 0; }
+</style>
+</head>
+<body>
+
+<h1>Ajustes no Pragma a partir do Lmail</h1>
+<p class="sub">Proposta · dezembro de 2026 · base: Pragma 0.5.0</p>
+
+<h2>Contexto</h2>
+<p>O Lmail (<code>mail.leonavas.com</code>) é um app feito com Pragma. Para colocá-lo no ar, foi preciso contornar alguns problemas no <code>worker.js</code> do próprio app. Um conselho de 5 modelos (Fable, Opus, GPT-Sol, GPT-Astra e Grok) comparou esses problemas com o código da 0.5.0. Esta proposta diz o que o framework deve corrigir e o que fica a cargo do app.</p>
+
+<h2>O que vamos fazer</h2>
+
+<h3>1. Arquivos estáticos antes das rotas <span class="tag ok">prioridade 1</span></h3>
+<p><b>Problema.</b> Uma rota dinâmica na raiz, como <code>[mailbox]</code>, captura <code>/assets/*</code>, <code>/_pragma/manifest.json</code>, <code>/favicon.svg</code>, <code>/robots.txt</code> e <code>/.well-known/*</code>. O roteador roda antes de procurar o arquivo, e o middleware também roda para esses caminhos. Resultado: HTML no lugar de JS, um favicon que manda para <code>/entrar</code> e um SEO ruim.</p>
+<p><b>Proposta.</b></p>
+<ul>
+  <li>Em GET/HEAD, servir <code>/assets/*</code> e <code>/_pragma/*</code> direto, sem roteador nem middleware.</li>
+  <li>O build grava a lista de arquivos de <code>public/</code>. Um caminho dessa lista é servido antes das rotas.</li>
+  <li><code>/.well-known/*</code> nunca casa com um parâmetro dinâmico. Se o arquivo não existir, a resposta é 404.</li>
+  <li>Não usar a regra "tem extensão = arquivo", porque <code>rodrigo@leonavas.com</code> termina em <code>.com</code>.</li>
+</ul>
+<p><b>Ganho.</b> O Lmail deixa de precisar do contorno no <code>worker.js</code>, e qualquer app com rota dinâmica na raiz passa a funcionar.</p>
+
+<h3>2. Entidades HTML em texto com <code>{}</code> <span class="tag ok">prioridade 2</span></h3>
+<p><b>Problema.</b> <code>&lt;p&gt;&amp;lt;{email}&amp;gt;&lt;/p&gt;</code> mostra <code>&amp;lt;</code> na tela. O compilador guarda a entidade crua no template, e o cliente a grava com <code>textContent</code>.</p>
+<p><b>Proposta.</b> Decodificar as entidades das partes literais na compilação. O servidor continua a escapar na saída.</p>
+
+<h3>3. Lint: nome indefinido em <code>.server.js</code> <span class="tag ok">prioridade 3</span></h3>
+<p><b>Problema.</b> Um <code>.server.js</code> sem imports e sem <code>GET</code> passou no <code>pragma check</code> e só quebrou em produção (405).</p>
+<p><b>Proposta.</b></p>
+<ul>
+  <li>Nova regra <code>js/undefined-name</code>: uma referência que não resolve e não está na lista de globais (ES, Web, Workers) dá erro. O Oxc já faz essa análise.</li>
+  <li>Novo erro para um endpoint que não exporta nenhum método.</li>
+</ul>
+
+<h3>4. Ajustes pequenos</h3>
+<ul>
+  <li><b><code>dialog</code> centralizado:</b> <code>dialog { margin: auto }</code> no CSS base. O Preflight zera a margem e tira a centralização nativa.</li>
+  <li><b><code>css/font-display</code>:</b> um warning para <code>@font-face</code> sem <code>swap</code> ou <code>optional</code>. A doc já pede isso, e o Lighthouse reprova <code>fallback</code>.</li>
+  <li><b><code>&lt;title&gt;</code> sem SSR:</b> aceitar <code>{data}</code> no <code>&lt;title&gt;</code> de uma rota sem SSR e preencher <code>document.title</code> depois do <code>load</code>. <code>meta</code>, <code>link</code> e JSON-LD continuam a exigir SSR.</li>
+</ul>
+
+<h2>O que não vamos fazer</h2>
+<table>
+  <tr><th>Ideia</th><th>Motivo</th></tr>
+  <tr><td><code>"private": true</code> no <code>pragma.json</code></td><td>Com o item 1, um <code>robots.txt</code> em <code>public/</code> basta. <code>Disallow</code> derruba o SEO do Lighthouse para 63.</td></tr>
+  <tr><td><code>&lt;if&gt;</code> com várias raízes</td><td>A raiz única é uma decisão firme (<code>DECISIONS.md</code>). Um wrapper com <code>display: contents</code> resolve.</td></tr>
+  <tr><td>404 de HTTP em rota sem SSR</td><td>O middleware já pode validar antes de servir a página. Não precisa de API nova.</td></tr>
+</table>
+
+<h2>Para avaliar depois</h2>
+<p>Cada item veio de um só modelo e ainda precisa ser conferido.</p>
+<table>
+  <tr><th>Ideia</th><th>Por quê</th><th></th></tr>
+  <tr><td>Exports próprios no worker (<code>routes/_worker.server.js</code>)</td><td>O Lmail precisa de Durable Objects e de <code>email()</code>. Hoje ele envolve o worker gerado, e os módulos carregam duas vezes.</td><td><span class="tag maybe">avaliar</span></td></tr>
+  <tr><td>Regra <code>css/missing-file</code></td><td>Um <code>url()</code> para um arquivo que não existe passa no build e ainda gera <code>preload</code>.</td><td><span class="tag maybe">avaliar</span></td></tr>
+  <tr><td>Imports relativos para <code>.pragma/</code> no servidor</td><td>O build move <code>.pragma/</code> para <code>core/</code> e mantém o caminho antigo.</td><td><span class="tag maybe">avaliar</span></td></tr>
+  <tr><td>Doc: Durable Objects no <code>dev --cf</code></td><td>O <code>getPlatformProxy</code> não roda as classes do próprio worker.</td><td><span class="tag maybe">avaliar</span></td></tr>
+</table>
+
+<h2>Depois do release</h2>
+<div class="box">
+<ul>
+  <li>Atualizar o Lmail da 0.4.9 para a nova versão.</li>
+  <li>Tirar o contorno de arquivos estáticos do <code>worker.js</code>.</li>
+  <li>Colocar <code>/robots.txt</code> e <code>/favicon.svg</code> no <code>openPaths</code> do middleware do app.</li>
+</ul>
+</div>
+
+</body>
+</html>

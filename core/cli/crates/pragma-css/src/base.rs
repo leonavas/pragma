@@ -97,6 +97,9 @@ const BASE: &str = r#"@layer base {
   [data-page]:focus {
     outline: none;
   }
+  dialog {
+    margin: auto;
+  }
   dialog::backdrop {
     background-color: rgb(0 0 0 / 0.5);
   }

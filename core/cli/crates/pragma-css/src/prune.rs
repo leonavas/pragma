@@ -650,6 +650,29 @@ pub fn utility_redefinitions(css: &str, is_utility: &dyn Fn(&str) -> bool) -> Ve
     out
 }
 
+pub fn font_display_issues(css: &str) -> Vec<(usize, Option<String>)> {
+    let mut out = Vec::new();
+    collect_font_display(css, css, &mut out);
+    out
+}
+
+fn collect_font_display(whole: &str, css: &str, out: &mut Vec<(usize, Option<String>)>) {
+    for item in items(css) {
+        let Item::Block { prelude, body, .. } = item else { continue };
+        match at_name(prelude).as_deref() {
+            Some("font-face") => match declarations(body).into_iter().find(|(n, _)| n == "font-display") {
+                None => out.push((offset_in(whole, prelude.trim_start()), None)),
+                Some((_, value)) if !["swap", "optional"].contains(&value.trim_end_matches("!important").trim().to_ascii_lowercase().as_str()) => {
+                    out.push((offset_in(whole, value), Some(value.to_string())));
+                }
+                Some(_) => {}
+            },
+            Some(n) if NESTING.contains(&n) => collect_font_display(whole, body, out),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

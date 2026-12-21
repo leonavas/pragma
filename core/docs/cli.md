@@ -33,8 +33,10 @@ Fix the root cause; do not work around a rule.
 | `js/console` | Use `log.*` (`logs.md`). |
 | `js/jsdoc-types` | Remove TypeScript and JSDoc types. |
 | `js/import` | Import only project files, `.pragma/`, and `package.json` dependencies (`packages.md`). Pass a quoted specifier to `import()` (`import('./chart.js')`), never a variable or `${}`. |
+| `js/undefined-name` | In `.server.js` and `utils/`, a name that is not declared, imported or a runtime global (ES, Web, Workers: `fetch`, `Response`, `crypto`, `setTimeout`…). Import or declare it. Read secrets from `env` in the server context, not `process.env`. `typeof x` checks are allowed. |
 | `js/comment`, `html/comment`, `css/comment` | Delete the comment. Use clear names. |
 | `css/vendor-prefix` | Write the standard property (`backdrop-filter`, not `-webkit-backdrop-filter`). The build adds the prefixes the supported browsers need. |
+| `css/font-display` (warning) | Add `font-display: swap` (or `optional`) to every `@font-face` (`performance.md`). |
 | `js/vague-name` | Use descriptive names. Avoid generic words (`tmp`, `data`, `info`, `handler`, `util`), names ending in a single digit (`item2`; multi-digit numbers and pairs like `12x36` are fine), and names under 3 chars except `$ i j k id ok el ctx url log db kv` (server context keys) and parameters of expression-body arrows. |
 | `js/legacy-api` | Replace old API (`export const state`/`actions`, `export function mount`, `ctx.$`, `ctx.update`, `store()`). Use top-level `let`, functions, `function mount(el)`, and `export let` (`components.md`, `state.md`). |
 | `js/prop-write` | Do not mutate props (including via `:model`). Copy into a `let` (`let current = start`). |
@@ -112,6 +114,8 @@ Every `<form>` is an agent tool (`webmcp.md`).
 | `client/` | HTML per route and assets. |
 | `server/worker.js` + `wrangler.jsonc` | Cloudflare Workers (resolves param pages via manifest, serves `_404.html` with 404, and serves `/assets/*` as `immutable`). Emitted when the app has a `*.server.js` or a `public/**/*.md`. `run_worker_first` sends every request, also prebuilt pages, through the worker, so middleware runs for them. `html_handling: "drop-trailing-slash"` serves `/a/index.html` at `/a` (200, no redirect to `/a/`). |
 | `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). Emitted when the app has a `*.server.js`. |
+
+Every server (`dev`, `serve`, Workers, Node) serves a GET/HEAD for `/assets/*`, `/_pragma/*`, `/.well-known/*` or a file copied from `public/` as a file before routes and middleware, so a root param route (`routes/[id]/`) never captures `/favicon.svg` or `/robots.txt`. A missing `/.well-known/*` file is a 404; it never matches a `[param]`.
 
 Every server (`dev`, `serve`, Workers, Node) returns the matching `.md` from `public/` when `Accept` prefers `text/markdown` (`webmcp.md`).
 

@@ -5,7 +5,7 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,7 @@ pub type Body = BoxBody<Bytes, std::io::Error>;
 const DEV_SCRIPT: &str = "<script type=\"module\" src=\"/_pragma/dev.js\"></script>";
 const DEV_JS: &str = include_str!("dev.js");
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const WELL_KNOWN: &str = "/.well-known/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -47,6 +48,7 @@ struct Route {
 struct Routing {
     routes: Vec<Route>,
     middleware: bool,
+    public: HashSet<String>,
 }
 
 struct Cached {
@@ -116,6 +118,7 @@ impl Site {
             .filter(|r| {
                 r.segments.len() == parts.len()
                     && r.segments.iter().zip(&parts).all(|(s, p)| s.as_deref().is_none_or(|s| s == p))
+                    && !(raw.starts_with(WELL_KNOWN) && r.segments.iter().any(Option::is_none))
             })
             // static beats param, segment by segment
             .min_by_key(|r| r.segments.iter().map(Option::is_none).collect::<Vec<_>>())
@@ -124,6 +127,10 @@ impl Site {
 
     fn has_middleware(&self) -> bool {
         self.routing.read().unwrap().middleware
+    }
+
+    fn is_static(&self, path: &str) -> bool {
+        path.starts_with("/assets/") || path.starts_with("/_pragma/") || path.starts_with(WELL_KNOWN) || self.routing.read().unwrap().public.contains(path)
     }
 
     fn static_file(&self, path: &str) -> Option<String> {
@@ -177,6 +184,14 @@ async fn handle(site: Arc<Site>, req: Request<Incoming>) -> Result<Response<Body
     let Some(path) = decode_path(&raw) else {
         return Ok(text(StatusCode::BAD_REQUEST, "invalid path"));
     };
+    let readable = req.method() == Method::GET || req.method() == Method::HEAD;
+    if readable && site.is_static(&path) {
+        let (rel, status) = match site.static_file(&path) {
+            Some(rel) => (rel, StatusCode::OK),
+            None => ("_404.html".to_owned(), StatusCode::NOT_FOUND),
+        };
+        return Ok(page(&site, &req, &rel, status, false).await);
+    }
     if let Some(port) = site.backend()
         && site.has_middleware()
         && !path.starts_with("/assets/")
@@ -184,7 +199,6 @@ async fn handle(site: Arc<Site>, req: Request<Incoming>) -> Result<Response<Body
     {
         return Ok(proxy(&site, port, req).await);
     }
-    let readable = req.method() == Method::GET || req.method() == Method::HEAD;
     let markdown = if readable { site.markdown_file(&path) } else { None };
     if let Some(md) = &markdown
         && prefers_markdown(req.headers())
@@ -530,6 +544,7 @@ fn load_routing(root: &Path) -> Routing {
     }
     if let Some(server) = root.parent().and_then(|dir| read_json(&dir.join(SERVER_ROUTES))) {
         routing.middleware = server.get("middleware").and_then(|v| v.as_bool()).unwrap_or(false);
+        routing.public = server.get("public").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|p| p.as_str()).map(str::to_owned).collect();
         let endpoints = server.get("endpoints").and_then(|v| v.as_array()).into_iter().flatten();
         routing.routes.extend(endpoints.filter_map(|p| p.as_str()).map(|p| Route { segments: segments(p), html: String::new(), ssr: false, endpoint: true }));
     }

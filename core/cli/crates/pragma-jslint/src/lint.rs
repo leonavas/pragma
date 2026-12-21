@@ -1,5 +1,5 @@
 use crate::specifier::{is_package, is_workers_module, node_builtin_message, workers_module_message};
-use crate::{Finding, LineIndex, legacy, parse, static_specifier, syntax_errors};
+use crate::{Finding, LineIndex, legacy, parse, static_specifier, syntax_errors, undefined};
 use oxc_allocator::Allocator;
 use oxc_ast::Comment;
 use oxc_ast::ast::{
@@ -60,11 +60,19 @@ pub fn lint(path: &Path, source: &str) -> Vec<Diagnostic> {
         found: &mut found,
     };
     linter.visit_program(&ret.program);
+    if !ret.diagnostics.has_errors() && checks_names(path) {
+        undefined::check(&ret.program, is_server_file(path), &mut found);
+    }
     for comment in &ret.program.comments {
         check_comment(source, comment, &mut found);
     }
 
     LineIndex::new(source).diagnostics(path, found)
+}
+
+fn checks_names(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    name.ends_with(".server.js") || path.components().next().is_some_and(|c| c.as_os_str() == "utils")
 }
 
 fn is_server_file(path: &Path) -> bool {

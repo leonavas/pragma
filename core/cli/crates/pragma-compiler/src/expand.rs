@@ -793,7 +793,9 @@ impl Scoped<'_> {
                     if !directive::HEAD_ROOTS.contains(&directive::root(&v)) {
                         continue;
                     }
-                    self.needs_ssr(&mut told, a.pos, "bound head tags are rendered by the server so crawlers see them");
+                    if !(e.is("title") && d == Dir::Text) {
+                        self.needs_ssr(&mut told, a.pos, "bound head tags are rendered by the server so crawlers see them");
+                    }
                     self.path(a.pos, &v, &[], &Owner::Page, true);
                 }
             }

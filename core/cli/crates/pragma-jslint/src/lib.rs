@@ -10,6 +10,7 @@ mod lint;
 mod module;
 pub mod script;
 mod specifier;
+mod undefined;
 
 pub use lint::{RULE_IMPORT, RULE_NAME, RULE_PACKAGE, SHORT_OK, lint};
 pub use module::{Imported, action_calls, action_names, alias_package_imports, exported_names, imported_bindings, minify_with_imports, package_alias, string_literals};

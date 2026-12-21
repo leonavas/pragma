@@ -167,7 +167,7 @@ fn computed_dynamic_import() {
     assert_eq!(app("const pkg = 'date-fns'\nawait import(pkg)"), vec![(2, 14, "js/import")]);
     assert_eq!(app("await import(`${name}`)"), vec![(1, 14, "js/import")]);
     assert_eq!(app("await import(`./locales/${lang}.js`)"), vec![(1, 14, "js/import")]);
-    assert_eq!(diags("routes/shop/[id].server.js", "await import(driver)"), vec![(1, 14, "js/import")]);
+    assert_eq!(diags("routes/shop/[id].server.js", "const driver = 'pg'\nawait import(driver)"), vec![(2, 14, "js/import")]);
 }
 
 #[test]
@@ -347,9 +347,9 @@ fn server_context_short_names_are_allowed() {
 
 #[test]
 fn server_strings_may_hold_markup() {
-    let src = "export const corpo = `<p>Olá ${nome}</p>`\nexport const prompt = '<contexto_turno>'";
+    let src = "const nome = 'Ana'\nexport const corpo = `<p>Olá ${nome}</p>`\nexport const prompt = '<contexto_turno>'";
     assert_eq!(diags("routes/_servidor/email.server.js", src), vec![]);
-    assert_eq!(diags("routes/x.server.js", "el.innerHTML = corpo"), vec![(1, 4, "js/html-in-js")]);
+    assert_eq!(diags("routes/x.server.js", "const el = {}, corpo = ''\nel.innerHTML = corpo"), vec![(2, 4, "js/html-in-js")]);
 }
 
 #[test]

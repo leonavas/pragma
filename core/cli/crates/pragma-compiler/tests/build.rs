@@ -1653,10 +1653,10 @@ fn text_interpolation_errors() {
 #[test]
 fn head_templates_need_ssr() {
     let server = "export async function load() {\n  return { product: { name: 'Mug' } }\n}\n";
+    let t = scratch(&[("routes/tpl/[id].html", "<meta name=\"description\" content=\"{data.product.name}\">\n<h1>Shop</h1>"), ("routes/tpl/[id].server.js", server)]);
+    expect(&check(&t.0.join("app")), "html/head", "routes/tpl/[id].html", 1);
     let t = scratch(&[("routes/tpl/[id].html", "<title>{data.product.name} | Shop</title>\n<h1>Shop</h1>"), ("routes/tpl/[id].server.js", server)]);
-    expect(&check(&t.0.join("app")), "html/head", "routes/tpl/[id].html", 1);
-    let t = scratch(&[("routes/tpl/[id].html", "<title>{$name} | Shop</title>\n<h1>Shop</h1>"), ("routes/tpl/[id].server.js", TPL_SERVER)]);
-    expect(&check(&t.0.join("app")), "html/head", "routes/tpl/[id].html", 1);
+    assert!(!check(&t.0.join("app")).iter().any(|x| x.rule == "html/head"));
 }
 
 #[test]
@@ -2097,7 +2097,7 @@ fn endpoints_and_middleware_reach_the_worker() {
     assert!(worker.contains("  middleware,\n"), "{worker}");
     assert!(worker.contains("{ pattern: \"/files/:name\", endpoint: e0, file: \"routes/files/[name].server.js\" }"), "{worker}");
     let routing: serde_json::Value = serde_json::from_str(&fs::read_to_string(out.join("server/routes.json")).unwrap()).unwrap();
-    assert_eq!(routing, serde_json::json!({ "middleware": true, "layout": false, "endpoints": ["/files/:name"] }));
+    assert_eq!(routing, serde_json::json!({ "middleware": true, "layout": false, "endpoints": ["/files/:name"], "public": ["/img/icon.svg", "/robots.txt"] }));
     let endpoint = fs::read_to_string(out.join("server/routes/files/[name].server.js")).unwrap();
     assert!(endpoint.starts_with("import { error } from '../../core/server/http.js'"), "{endpoint}");
     let middleware = fs::read_to_string(out.join("server/routes/_middleware.server.js")).unwrap();

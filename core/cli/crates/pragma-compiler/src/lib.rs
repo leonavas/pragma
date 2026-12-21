@@ -265,6 +265,13 @@ pub(crate) fn split_query(url: &str) -> (&str, &str) {
     url.split_at(url.find(['?', '#']).unwrap_or(url.len()))
 }
 
+fn bound_title(head: &[html::Node]) -> Option<&str> {
+    head.iter().find_map(|n| match n {
+        html::Node::Element(e) if e.is("title") => e.value("data-text"),
+        _ => None,
+    })
+}
+
 pub(crate) fn percent_decode(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -728,6 +735,14 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
                 format!("{prefixed} is written by hand: write `{standard}`; the build adds the prefixes the supported browsers need"),
             ));
         }
+        for (offset, value) in pragma_css::prune::font_display_issues(src) {
+            let (line, col) = html::line_col(src, offset);
+            let message = match value {
+                Some(value) => format!("font-display: {value}: use `swap` (text shows at once in the fallback font) or `optional`"),
+                None => "@font-face without font-display hides text while the font loads; add `font-display: swap` (or `optional`)".to_string(),
+            };
+            diags.push(Diagnostic::warning(path, line, col, "css/font-display", message));
+        }
     };
     css_comment(Path::new("lib/theme.css"), &theme_src, diags);
     let theme = pragma_css::parse_theme(&theme_src);
@@ -914,8 +929,9 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             .cloned();
         let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
         let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
-        let url_text = !server_only && !is_404 && !ssr && !loader && !scripts && !scan.opens && scan.directive && kernel::url_text(&mut exp.body, &bodies, &page.pattern);
-        let reactive = !server_only && !url_text && (scan.directive || scripts || loader);
+        let title = !ssr && bound_title(&exp.head).is_some();
+        let url_text = !title && !server_only && !is_404 && !ssr && !loader && !scripts && !scan.opens && scan.directive && kernel::url_text(&mut exp.body, &bodies, &page.pattern);
+        let reactive = !server_only && !url_text && (scan.directive || scripts || loader || title);
         let overlays = overlays || scan.opens;
         let described = if reactive {
             Some(kernel::describe(&mut exp.body, &mut bodies))
@@ -1134,6 +1150,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         entries.push(Some(kernel::Entry::new(kernel::EntryInput {
             framework: &p.framework,
             pattern: &o.page.pattern,
+            title: if o.ssr { None } else { bound_title(&o.exp.head) },
             loader: o.loader,
             ssr: o.ssr,
             layout: p.layout_server.is_some(),
@@ -1327,8 +1344,8 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             html::Node::Element(e) if e.is("title") => Some(e),
             _ => None,
         }) {
-            Some(t) => compile::write_element(t, &mut doc, true),
-            None => doc.push_str(&format!("<title>{}</title>", html::escape_text(&p.config.name))),
+            Some(t) if o.ssr || !t.has("data-text") => compile::write_element(t, &mut doc, true),
+            _ => doc.push_str(&format!("<title>{}</title>", html::escape_text(&p.config.name))),
         }
         doc.push('\n');
         if o.loader && !o.ssr {
@@ -1586,6 +1603,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
                 Err(e) => diags.push(Diagnostic::error(file, 1, 1, deps::RULE_PACKAGE, format!("cannot read {}: {e}", rel_str(file)))),
             }
         }
+        let public_urls: Vec<String> = p.public_files.iter().filter_map(|f| f.strip_prefix("public").ok()).map(|f| format!("/{}", rel_str(f))).collect();
         let mut worker = format!("import {{ createHandler }} from './{}'\n", deps::asset_path(&rel_str(&handler)));
         let node_adapter = deps::asset_path(&rel_str(&node_adapter));
         for (i, r) in server_routes.iter().enumerate() {
@@ -1620,6 +1638,9 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         if p.layout_server.is_some() {
             worker.push_str("  layout,\n");
         }
+        if !public_urls.is_empty() {
+            worker.push_str(&format!("  files: {},\n", json!(public_urls)));
+        }
         worker.push_str("  routes: [\n");
         for (i, ServerRoute { pattern, ssr, whole, template, shell, scripts, .. }) in server_routes.iter().enumerate() {
             let mut extra = String::new();
@@ -1642,7 +1663,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         w.write("server/worker.js", worker.as_bytes());
         w.write("server/package.json", b"{ \"type\": \"module\" }\n");
         if report.has_server {
-            let routing = json!({ "middleware": p.middleware.is_some(), "layout": p.layout_server.is_some(), "endpoints": p.endpoints.iter().map(|e| e.pattern.clone()).collect::<Vec<_>>() });
+            let routing = json!({ "middleware": p.middleware.is_some(), "layout": p.layout_server.is_some(), "endpoints": p.endpoints.iter().map(|e| e.pattern.clone()).collect::<Vec<_>>(), "public": public_urls });
             w.write(layout::SERVER_ROUTES, serde_json::to_string_pretty(&routing).unwrap().as_bytes());
             let options = format!("{{ root: new URL('../client/', import.meta.url), port: process.env.PORT ?? 3000, service: {} }}", json!(p.config.name));
             // Hooks must be registered before worker.js loads: a static import would load it first.
