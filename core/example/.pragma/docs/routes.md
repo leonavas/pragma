@@ -97,7 +97,7 @@ Every page needs a `<meta name="description">`, its own or the layout's: without
 <h1>About</h1>
 ```
 
-For server data, use `{path}` in `<title>` and `:<attr>` or `{path}` in `<meta>`/`<link>` with `data`, `params`, or `query`. Add `export const ssr = true` in `.server.js` so crawlers and link previews receive them in the first HTML.
+For server data, use `{path}` in `<title>` and `:<attr>` or `{path}` in `<meta>`/`<link>` with `data`, `params`, or `query`. Add `export const ssr = true` in `.server.js` so crawlers and link previews receive them in the first HTML. Only `<title>` works without SSR: the first HTML has the app name as title, and the browser sets the real title when the page's data arrives (crawlers see only the app name); `<meta>`, `<link>` and JSON-LD bindings require SSR.
 
 `routes/blog/[slug].html`:
 ```html

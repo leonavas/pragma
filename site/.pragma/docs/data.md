@@ -106,7 +106,7 @@ export async function load({ locals, params }) {
 
 ## Middleware
 
-`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, `/_otel`, and an action request refused with 403 or 415.
+`routes/_middleware.server.js` (one per app) runs before every request: pages (also prebuilt ones), `/_data`, `/_action`, and endpoints. It does not run for `/assets/*`, `/_pragma/*`, `/_otel`, a GET/HEAD for `/.well-known/*` or a file from `public/`, and an action request refused with 403 or 415.
 
 ```js
 import { redirect } from 'pragma/server'

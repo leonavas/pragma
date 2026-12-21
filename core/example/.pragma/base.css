@@ -402,6 +402,9 @@ input:where([type='button'], [type='reset'], [type='submit']),
   [data-page]:focus {
     outline: none;
   }
+  dialog {
+    margin: auto;
+  }
   dialog::backdrop {
     background-color: rgb(0 0 0 / 0.5);
   }

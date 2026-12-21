@@ -6,6 +6,7 @@ import { HttpError, Redirect } from './http.js'
 import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRoute, pageUrl, sortRoutes } from '../contract.js'
 
 const OTEL_MAX_BYTES = 256 * 1024
+const WELL_KNOWN = '/.well-known/'
 const MARKDOWN_CACHE_SIZE = 1000
 
 const json = (body, status = 200) =>
@@ -19,6 +20,13 @@ const fail = (message, status) => json({ error: { message } }, status)
 const plain = (body, status, headers) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } })
 const reads = (request) => request.method === 'GET' || request.method === 'HEAD'
 const bodyFor = (request, body) => (request.method === 'HEAD' ? null : body)
+const decodePath = (path) => {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return null
+  }
+}
 
 export function prefersMarkdown(accept) {
   let markdown = 0
@@ -68,8 +76,9 @@ function later(promise, ctx) {
 
 const splice = (html, open, end, body) => html.slice(0, open.index + open[0].length) + body + html.slice(end)
 
-export function createHandler({ routes, middleware, service, layout, build = '' }) {
+export function createHandler({ routes, middleware, service, layout, build = '', files = [] }) {
   const table = sortRoutes(routes)
+  const publicFiles = new Set(files)
   const markdownFiles = new Map()
   let manifest
 
@@ -132,17 +141,29 @@ export function createHandler({ routes, middleware, service, layout, build = '' 
     return (await notFoundPage(request, env)) ?? res
   }
 
+  async function staticFile(request, env, path) {
+    if (!env.ASSETS) return plain(bodyFor(request, 'Not found'), 404)
+    if (path.startsWith(ASSETS)) return asset(request, env)
+    const res = await env.ASSETS.fetch(request)
+    if (res.status !== 404) return path.endsWith('.md') ? asMarkdown(res) : res
+    return (await notFoundPage(request, env)) ?? res
+  }
+
+  const isStatic = (path) => path.startsWith(ASSETS) || path.startsWith(PRAGMA) || path.startsWith(WELL_KNOWN) || publicFiles.has(decodePath(path))
+
   return {
     async fetch(request, env = {}, ctx) {
       const url = new URL(request.url)
       const path = url.pathname
       if (path === OTEL) return ingest(request, env, ctx)
       if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
+      if (reads(request) && isStatic(path)) return staticFile(request, env, path)
 
       const api = apiTarget(path)
       let kind = api?.kind ?? null
       const target = api?.target ?? path
-      const m = matchRoute(table, target)
+      const found = matchRoute(table, target)
+      const m = target.startsWith(WELL_KNOWN) && found && Object.keys(found.params).length ? null : found
       if (!kind && m?.route.endpoint) kind = 'endpoint'
       else if (!kind && reads(request)) kind = 'page'
       const md = kind === 'page' && env.ASSETS && !/\.[^/]*$/.test(path) ? await markdownFor(path, request, env) : null
