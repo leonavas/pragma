@@ -145,5 +145,5 @@ export function startRouter(pageApi) {
   d.addEventListener('pointerenter', hover, true)
   d.addEventListener('focusin', hover)
   const loaded = new Promise(r => (d.readyState === 'complete' ? r() : addEventListener('load', r, { once: true })))
-  Promise.all([loaded, S.page.loaded]).then(observe)
+  Promise.all([loaded, S.page.loaded]).then(() => (mark(), observe()))
 }
