@@ -4,7 +4,7 @@ import { MANIFEST, matchRoute, pageUrl, sortRoutes } from './contract.js'
 const d = document, loc = location, hist = history, A = 'a[href]', AC = 'aria-current'
 const qa = (s, r = d) => r.querySelectorAll(s)
 const pages = new Map(), seen = new Set(), noop = () => {}
-let manifest, io, mo, seq = 0, hops = 0, navP
+let manifest, io, seq = 0, hops = 0, navP, active
 
 const nav = () => (navP ??= import('./nav.js').catch(e => { navP = null; throw e }))
 const where = u => u.pathname + u.search
@@ -57,12 +57,15 @@ async function prefetch(href, warm) {
   for (const m of e.modules ?? []) preload(m)
 }
 
+function markOne(a) {
+  if (!link(a)) return
+  if (a.pathname === active && !a.search && !a.hash) a.setAttribute(AC, 'page')
+  else if (a.getAttribute(AC) === 'page') a.removeAttribute(AC)
+}
+
 function mark(path = loc.pathname) {
-  for (const a of qa(A)) {
-    if (!link(a)) continue
-    if (a.pathname === path && !a.search && !a.hash) a.setAttribute(AC, 'page')
-    else if (a.getAttribute(AC) === 'page') a.removeAttribute(AC)
-  }
+  active = path
+  for (const a of qa(A)) markOne(a)
 }
 
 const watch = el => { const a = link(el); if (a) io.observe(a) }
@@ -85,8 +88,12 @@ function scan() {
 
 function watchAdded(records) {
   for (const r of records) {
-    if (r.type === 'attributes') added.add(r.target)
-    else for (const n of r.addedNodes) if (n.nodeType === 1) added.add(n)
+    for (const n of r.type === 'attributes' ? [r.target] : r.addedNodes) {
+      if (n.nodeType !== 1) continue
+      if (n.localName === 'a') markOne(n)
+      for (const a of qa(A, n)) markOne(a)
+      if (io) added.add(n)
+    }
   }
   if (added.size && !scanning) scanning = 1, idle(scan)
 }
@@ -99,7 +106,6 @@ function observe() {
       for (const x of es) if (x.isIntersecting) io.unobserve(x.target), prefetch(x.target.href)
     })
     for (const a of qa(A)) watch(a)
-    if (!mo) (mo = new MutationObserver(watchAdded)).observe(d.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] })
   })
 }
 
@@ -129,6 +135,7 @@ export function startRouter(pageApi) {
   hist.replaceState({ ...hist.state, k: S.key }, '')
   S.here = where(loc)
   mark()
+  new MutationObserver(watchAdded).observe(d.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] })
 
   addEventListener('click', ev => {
     const a = link(ev.target)

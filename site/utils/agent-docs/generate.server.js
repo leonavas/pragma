@@ -1,4 +1,6 @@
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import process from 'node:process'
+import { Buffer } from 'node:buffer'
 
 const siteOrigin = 'https://pragma.leonavas.com'
 const siteRoot = new URL('../../', import.meta.url)

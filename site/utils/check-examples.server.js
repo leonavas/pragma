@@ -2,6 +2,7 @@ import { cp, mkdir, writeFile, readFile, readdir, rm, access } from 'node:fs/pro
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import process from 'node:process'
 
 const sections = [
   ['syntax', () => import('../routes/examples/syntax/index.server.js')],

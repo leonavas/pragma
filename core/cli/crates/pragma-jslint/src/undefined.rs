@@ -34,7 +34,7 @@ const BROWSER: &[&str] = &[
     "ResizeObserver", "Selection", "ShadowRoot", "Worker", "XMLHttpRequest", "alert", "cancelAnimationFrame", "cancelIdleCallback",
     "confirm", "customElements", "devicePixelRatio", "document", "getComputedStyle", "getSelection", "history", "indexedDB", "innerHeight",
     "innerWidth", "isSecureContext", "localStorage", "location", "matchMedia", "open", "origin", "print", "prompt",
-    "removeEventListener", "requestAnimationFrame", "requestIdleCallback", "screen", "scrollTo", "scrollX", "scrollY", "sessionStorage",
+    "removeEventListener", "requestAnimationFrame", "requestIdleCallback", "screen", "scroll", "scrollBy", "scrollTo", "scrollX", "scrollY", "sessionStorage",
     "visualViewport", "window",
 ];
 
