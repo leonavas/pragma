@@ -21,8 +21,8 @@ usage:
   pragma dev [--port 5180] [--host 127.0.0.1]   dev server with live reload
              [--cf]                             (--cf: .server.js gets the root wrangler.jsonc bindings)
   pragma build [--allow-outdated-core]          build dist/ for production (stops if .pragma/ is outdated)
-               [--explain [route]]              (--explain: what pulled each JS module into each route)
-  pragma check [--strict]                       check HTML, CSS and JS (--strict: warnings become errors)
+               [--explain [route]] [--json]     (--explain: what pulled each JS module; --json: machine-readable output)
+  pragma check [--strict] [--json]              check HTML, CSS and JS (--strict: warnings become errors; --json: JSON output)
   pragma serve [--port 3000] [--host 127.0.0.1] serve dist/ as in production
   pragma upgrade                                update .pragma/ (runtime, docs, base.css) to this version
                                                 and link the pragma skill (.claude/skills, .agents/skills)
@@ -175,20 +175,47 @@ fn explain_arg(args: &Args) -> Result<Option<Option<String>>, String> {
 }
 
 fn cmd_build(args: &[String]) -> Result<i32, String> {
-    let args = parse(args, &[], &["allow-outdated-core", "explain"])?;
+    let args = parse(args, &[], &["allow-outdated-core", "explain", "json"])?;
     let explain = explain_arg(&args)?;
+    let json = args.flag("json");
     let root = app_root()?;
     install_skill(&root);
-    match upgrade::build_gate(&root, args.flag("allow-outdated-core")) {
-        Ok(warning) => print_diagnostics(&root, warning.as_slice()),
+    let gate: Vec<_> = match upgrade::build_gate(&root, args.flag("allow-outdated-core")) {
+        Ok(warning) => warning.into_iter().collect(),
         Err((error, message)) => {
+            if json {
+                println!("{}", report::build_error_json(&root, &[error], None));
+                return Ok(1);
+            }
             print_diagnostics(&root, &[error]);
             return Err(message);
         }
+    };
+    if !json {
+        print_diagnostics(&root, &gate);
     }
     let started = Instant::now();
     let opts = pragma_compiler::BuildOptions { root: root.clone(), out_dir: root.join(DIST), mode: pragma_compiler::Mode::Prod };
     match pragma_compiler::build(&opts) {
+        Ok(mut report) if json => {
+            report.warnings.splice(0..0, gate);
+            let route = explain.as_ref().and_then(|r| r.as_deref());
+            match report::build_json(&root, &report, started.elapsed().as_millis(), route) {
+                Ok(out) => {
+                    println!("{out}");
+                    Ok(0)
+                }
+                Err(message) => {
+                    println!("{}", report::build_error_json(&root, &report.warnings, Some(&message)));
+                    Ok(1)
+                }
+            }
+        }
+        Err(mut diagnostics) if json => {
+            diagnostics.splice(0..0, gate);
+            println!("{}", report::build_error_json(&root, &diagnostics, None));
+            Ok(1)
+        }
         Ok(report) => {
             print_diagnostics(&root, &report.warnings);
             print_summary(&report);
@@ -207,12 +234,17 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
 }
 
 fn cmd_check(args: &[String]) -> Result<i32, String> {
-    let strict = parse_options(args, &[], &["strict"])?.flag("strict");
+    let parsed = parse_options(args, &[], &["strict", "json"])?;
+    let strict = parsed.flag("strict");
     let root = app_root()?;
     install_skill(&root);
     let mut diagnostics: Vec<_> = upgrade::outdated(&root).into_iter().collect();
     diagnostics.extend(pragma_compiler::check(&root));
     let status = check_status(&mut diagnostics, strict);
+    if parsed.flag("json") {
+        println!("{}", report::check_json(&root, &diagnostics));
+        return Ok(status);
+    }
     print_diagnostics(&root, &diagnostics);
     if diagnostics.is_empty() {
         println!("no problems found");
