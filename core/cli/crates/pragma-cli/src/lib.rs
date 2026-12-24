@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use pragma_compiler::layout::{CLIENT, DIST, NODE_ENTRY};
 
-const HELP: &str = "pragma — HTML, CSS and JS without a framework
+const HELP: &str = "pragma — a small, opinionated framework
 
 usage:
   pragma new <dir>                              create an app in <dir> (warns and keeps existing files if not empty)
