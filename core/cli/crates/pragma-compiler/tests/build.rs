@@ -2615,3 +2615,20 @@ fn server_relative_pragma_import_is_rewritten_to_core() {
     assert!(!emitted.contains(".pragma"), "{emitted}");
     assert!(out.join("server/core/contract.js").is_file());
 }
+
+#[test]
+fn css_missing_file_warns_unless_public_endpoint_or_middleware() {
+    let css = "@layer components {\n  .a { background: url('/img/present.svg'); }\n  .b { background: url('/img/missing.png'); }\n  .c { background: url('/files/banner.png'); }\n  .d { background: url('/mw/logo.png'); }\n  .e { background: url('/assets/skip.png'); }\n  .f { background: url('https://cdn.example/x.png'); }\n  .g { background: url('relative.png'); }\n  .h { background: url('/cdn-cgi/image/width=800/hero.jpg'); }\n}\n";
+    let d = check_with(&[
+        ("lib/theme.css", Some(css)),
+        ("public/img/present.svg", Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")),
+        ("routes/files/[name].server.js", Some("export function GET() {\n  return new Response('ok')\n}\n")),
+        ("routes/_middleware.server.js", Some("export async function handle({ url, next }) {\n  if (url.pathname.startsWith('/mw/')) return new Response('ok')\n  return next()\n}\n")),
+    ]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "css/missing-file").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert_eq!(found[0].file, Path::new("lib/theme.css"));
+    assert_eq!(found[0].line, 3);
+    assert!(found[0].message.contains("/img/missing.png"), "{}", found[0].message);
+}

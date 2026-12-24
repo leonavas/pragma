@@ -59,7 +59,7 @@ Fonts: the build adds `<link rel="preload" as="font" crossorigin>` for each `@fo
 Files in CSS `url()`: put fonts and CSS images in `public/` and write the path from the site root (`url('/fonts/inter.woff2')`). `pragma build` copies each `public/` file that any CSS names to `/assets/<folder>/<name>-<hash>.<ext>` (`/assets/fonts/inter-1a2b3c4d.woff2`) and writes that URL in the CSS and in the font preload. The browser caches it as `immutable`, so a returning visit uses the font with no request and the text does not change font after the first paint. The file also stays at its `public/` URL. `pragma dev` keeps the `public/` URL.
 
 - Write `/path` from the site root. A relative path (`url(fonts/x.woff2)`) stays as written and resolves against the page or stylesheet URL.
-- `data:`, `http(s)://`, `//host` and `#id` URLs stay as written. A path with no file in `public/` stays as written too.
+- `data:`, `http(s)://`, `//host` and `#id` URLs stay as written. A root-relative path with no file in `public/` stays as written too and gives a `css/missing-file` warning, unless an endpoint pattern or a string literal in the middleware serves it. `/assets/`, `/_*` and `/cdn-cgi/` (Cloudflare) paths are not checked.
 
 ## Tokens and dark mode
 
