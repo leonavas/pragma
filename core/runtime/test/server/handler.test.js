@@ -559,6 +559,13 @@ test('SSR 200 emits Link preload headers for stylesheets without duplicates or m
   assert.equal(noLinks.headers.get('link'), null)
 
   assert.equal(earlyHints('<link rel="stylesheet" href="/a.css"><link rel="modulepreload" href="/b.js">'), '</a.css>; rel=preload; as=style')
+  assert.equal(
+    earlyHints('<link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/mono.woff2" as="font" type="bad type"><link rel="preload" href="/x.png" as="image"><link rel="stylesheet" href="/a.css">'),
+    '</assets/fonts/inter.woff2>; rel=preload; as=font; type="font/woff2"; crossorigin, </assets/fonts/mono.woff2>; rel=preload; as=font, </a.css>; rel=preload; as=style',
+  )
+  assert.equal(earlyHints('<link rel="preload" href="/f.woff2" as="font" crossorigin/>'), '</f.woff2>; rel=preload; as=font; crossorigin')
+  assert.equal(earlyHints('<link rel="preload" href="/f.woff2" as="font" crossorigin="use-credentials">'), '</f.woff2>; rel=preload; as=font; crossorigin=use-credentials')
+  assert.equal(earlyHints('<link rel="preload" href="/fonts/ç€.woff2" as="font" crossorigin>'), null)
 })
 
 test('platform helpers db, kv, files are passed to load and actions and undefined when absent', async (t) => {
