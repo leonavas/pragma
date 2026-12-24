@@ -9,26 +9,35 @@ pub const RULE: &str = "html/broken-link";
 
 pub struct Routes {
     patterns: Vec<String>,
+    endpoints: Vec<String>,
     public: HashSet<String>,
     rewritten: bool,
     middleware_paths: Vec<String>,
 }
 
+fn matches_pattern(pattern: &str, segs: &[&str]) -> bool {
+    let want: Vec<&str> = pattern.split('/').collect();
+    want.len() == segs.len() && want.iter().zip(segs).all(|(w, s)| w == s || (w.starts_with(':') && !s.is_empty()))
+}
+
 impl Routes {
     pub fn new(p: &Project) -> Self {
-        let patterns = p.pages.iter().map(|pg| pg.pattern.clone()).chain(p.endpoints.iter().map(|e| e.pattern.clone())).collect();
+        let endpoints: Vec<String> = p.endpoints.iter().map(|e| e.pattern.clone()).collect();
+        let patterns = p.pages.iter().map(|pg| pg.pattern.clone()).chain(endpoints.iter().cloned()).collect();
         let public = p.public_files.iter().filter_map(|f| f.strip_prefix("public").ok()).map(|f| format!("/{}", rel_str(f))).collect();
         let middleware_paths = p.middleware.as_deref().and_then(|m| p.read(m)).map(|src| pragma_jslint::string_literals(&src)).unwrap_or_default();
-        Routes { patterns, public, rewritten: p.middleware.is_some(), middleware_paths }
+        Routes { patterns, endpoints, public, rewritten: p.middleware.is_some(), middleware_paths }
     }
 
     fn resolves(&self, path: &str) -> bool {
         let segs: Vec<&str> = path.split('/').collect();
         [path.to_string(), format!("{path}.html"), format!("{}/index.html", path.trim_end_matches('/'))].iter().any(|f| self.public.contains(f))
-            || self.patterns.iter().any(|pattern| {
-                let want: Vec<&str> = pattern.split('/').collect();
-                want.len() == segs.len() && want.iter().zip(&segs).all(|(w, s)| w == s || (w.starts_with(':') && !s.is_empty()))
-            })
+            || self.patterns.iter().any(|pattern| matches_pattern(pattern, &segs))
+    }
+
+    pub fn resolves_server(&self, path: &str) -> bool {
+        let segs: Vec<&str> = path.split('/').collect();
+        self.endpoints.iter().any(|pattern| matches_pattern(pattern, &segs)) || self.named_in_middleware(path)
     }
 
     fn named_in_middleware(&self, path: &str) -> bool {

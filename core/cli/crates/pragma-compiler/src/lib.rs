@@ -727,6 +727,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     }
     unread_store_state(p, &sources, &scripts, diags);
 
+    let routes = links::Routes::new(p);
     let theme_src = p.theme_css.clone().unwrap_or_default();
     let css_comment = |path: &Path, src: &str, diags: &mut Vec<Diagnostic>| {
         for (line, col) in project::comment_positions(src, "/*") {
@@ -750,6 +751,25 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             };
             diags.push(Diagnostic::warning(path, line, col, "css/font-display", message));
         }
+        pragma_css::urls::each(src, |offset, url| {
+            if let Some((rel, _)) = split_public_url(url)
+                && !rel.is_empty()
+                && !rel.starts_with("assets/")
+                && !rel.starts_with("cdn-cgi/")
+                && !rel.starts_with('_')
+                && assets.file(url).is_none()
+                && !routes.resolves_server(&format!("/{rel}"))
+            {
+                let (line, col) = html::line_col(src, offset);
+                diags.push(Diagnostic::warning(
+                    path,
+                    line,
+                    col,
+                    "css/missing-file",
+                    format!("url({url}) matches no file in public/; put the file at public/{rel} or fix the path"),
+                ));
+            }
+        });
     };
     css_comment(Path::new("lib/theme.css"), &theme_src, diags);
     let theme = pragma_css::parse_theme(&theme_src);
@@ -835,7 +855,6 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     let mut shared_classes: BTreeSet<String> = BTreeSet::new();
     let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().map(|pg| (pg, true))).collect();
     let mut missing_actions = actions::Missing::default();
-    let routes = links::Routes::new(p);
     let mut manifests = pwa::Manifests::default();
     for (page, is_404) in all_pages {
         let (mut exp, d) = expand::Expander::new(p, &scripts, &owned).page(page);
