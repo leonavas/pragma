@@ -2635,11 +2635,11 @@ fn css_missing_file_warns_unless_public_endpoint_or_middleware() {
 
 #[test]
 fn check_reports_what_build_reports() {
-    let t = app_with(&[
-        ("lib/math.js", Some("export const one = 1\n")),
-        ("routes/index.js", Some("import { missingValue } from '../lib/math.js'\n\nlet n = missingValue\n\nfunction bump() {\n  n += 1\n}\n")),
-        ("public/assets/app.css", Some("a {}\n")),
-    ]);
+    let index = fs::read_to_string(fixture().join("routes/index.js"))
+        .unwrap()
+        .replace("import { format } from '../utils/fmt.js'", "import { format, missingValue } from '../utils/fmt.js'")
+        .replace("log.info(format(shared.cart.total))", "log.info(format(shared.cart.total), missingValue)");
+    let t = app_with(&[("routes/index.js", Some(&index)), ("public/assets/app.css", Some("a {}\n"))]);
     let root = t.0.join("app");
     let checked: Vec<(String, String)> = check(&root).into_iter().filter(|d| d.severity == Severity::Error).map(|d| (d.rule.to_string(), d.message)).collect();
     let built: Vec<(String, String)> = build(&BuildOptions { root, out_dir: t.0.join("dist"), mode: Mode::Prod })
