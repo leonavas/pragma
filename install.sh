@@ -26,7 +26,7 @@ if [ "$VERSION" = "latest" ]; then
   BASE_URL="https://github.com/$REPO/releases/latest/download"
 else
   case "$VERSION" in
-    dev) TAG="dev" ;;
+    dev) TAG="dev-build" ;;
     v*) TAG="$VERSION" ;;
     *)  TAG="v$VERSION" ;;
   esac

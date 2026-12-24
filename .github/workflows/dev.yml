@@ -65,12 +65,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git tag -f dev "$GITHUB_SHA"
-          git push -f origin refs/tags/dev
+          git tag -f dev-build "$GITHUB_SHA"
+          git push -f origin refs/tags/dev-build
           notes="Rolling build of the dev branch: pragma $VERSION (${GITHUB_SHA::7}), Linux x64 only, no tests. Install with \`pragma self-update dev\`."
-          if gh release view dev > /dev/null 2>&1; then
-            gh release edit dev --prerelease --latest=false --title "dev ($VERSION)" --notes "$notes"
-            gh release upload dev out/* --clobber
+          if gh release view dev-build > /dev/null 2>&1; then
+            gh release edit dev-build --prerelease --latest=false --title "dev ($VERSION)" --notes "$notes"
+            gh release upload dev-build out/* --clobber
           else
-            gh release create dev out/* --prerelease --latest=false --title "dev ($VERSION)" --notes "$notes" --verify-tag
+            gh release create dev-build out/* --prerelease --latest=false --title "dev ($VERSION)" --notes "$notes" --verify-tag
           fi

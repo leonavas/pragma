@@ -138,7 +138,8 @@ Work on `dev`; merge `dev` into `main` to release.
 
 - **`dev` (fast, Linux x64 only):** `.github/workflows/dev.yml` runs on each push to `dev` that
   changes `core/`. It builds the CLI with the `fast` profile (no LTO, no tests) as
-  `X.Y.Z-dev.<run>` and publishes it to the rolling prerelease `dev`. Install it with
+  `X.Y.Z-dev.<run>` and publishes it to the rolling prerelease `dev-build` (not `dev`, so the tag does not clash with the
+  branch). Install it with
   `pragma self-update dev` (or `PRAGMA_VERSION=dev` for `install.sh`). `pragma self-update` without
   a version stays on the latest stable release.
 - **`main` (stable):** `.github/workflows/release.yml` runs on each push to `main`:
