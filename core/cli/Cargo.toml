@@ -19,3 +19,8 @@ lightningcss = { path = "vendor/lightningcss" }
 lto = true
 codegen-units = 1
 strip = true
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
