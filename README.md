@@ -117,7 +117,7 @@ design/    brand sources: logo, the Pragma Reto font, Open Graph image (see desi
 ```
 
 The v0 contract is [core/SPEC.md](core/SPEC.md). Decisions and their rationale are in
-[core/DECISIONS.md](core/DECISIONS.md).
+[core/DECISIONS.md](core/DECISIONS.md). The path to v1.0 is in [core/ROADMAP.md](core/ROADMAP.md).
 
 ## Development
 

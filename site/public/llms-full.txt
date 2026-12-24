@@ -964,6 +964,7 @@ Source: https://pragma.leonavas.com/docs/data.md
 | `x.server.js` | `ssr = true` | Renders `data` into the first HTML (SEO, link previews, LCP). |
 | `x.server.js` without `x.html` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Endpoint: returns a `Response` (files, streams, webhooks, WebSockets). |
 | `routes/_middleware.server.js` | `handle({ ...context, next })` | Runs before every request. |
+| `routes/_worker.server.js` | `scheduled`, `queue`, `email`, `tail`, classes | Extra Cloudflare Workers handlers and Durable Object / entrypoint exports. |
 | `_name.server.js` | helpers | Private to the folder; imported only by `.server.js` files. |
 
 `routes/shop/[id].server.js`:
@@ -1081,6 +1082,30 @@ export async function handle({ url, cookies, locals, env, next }) {
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
 - Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
 - A redirect also works for client navigation: the address bar shows `/login`.
+
+## Worker exports
+
+On Cloudflare Workers, export Durable Object classes, `WorkerEntrypoint` / `WorkflowEntrypoint` subclasses, or non-`fetch` handlers (`scheduled`, `queue`, `email`, `tail`) from `routes/_worker.server.js`:
+
+```js
+export class MailboxRoom {
+  constructor(state, env) {
+    this.state = state
+    this.env = env
+  }
+}
+
+export async function scheduled(controller, env, ctx) {
+  ctx.waitUntil(cleanup(env))
+}
+
+export async function email(message, env, ctx) {
+  ctx.waitUntil(ingest(message, env))
+}
+```
+
+- pragma owns `fetch`: exporting `default` or `fetch` from `routes/_worker.server.js` is an `app/worker` error.
+- Non-handler named exports (Durable Objects, entrypoints) are re-exported from `dist/server/worker.js`; handler exports (`scheduled`, `queue`, `email`, `tail`) are attached to its default export alongside `fetch`.
 
 ## Endpoints
 
@@ -1462,7 +1487,7 @@ Fonts: the build adds `<link rel="preload" as="font" crossorigin>` for each `@fo
 Files in CSS `url()`: put fonts and CSS images in `public/` and write the path from the site root (`url('/fonts/inter.woff2')`). `pragma build` copies each `public/` file that any CSS names to `/assets/<folder>/<name>-<hash>.<ext>` (`/assets/fonts/inter-1a2b3c4d.woff2`) and writes that URL in the CSS and in the font preload. The browser caches it as `immutable`, so a returning visit uses the font with no request and the text does not change font after the first paint. The file also stays at its `public/` URL. `pragma dev` keeps the `public/` URL.
 
 - Write `/path` from the site root. A relative path (`url(fonts/x.woff2)`) stays as written and resolves against the page or stylesheet URL.
-- `data:`, `http(s)://`, `//host` and `#id` URLs stay as written. A path with no file in `public/` stays as written too.
+- `data:`, `http(s)://`, `//host` and `#id` URLs stay as written. A root-relative path with no file in `public/` (and no matching endpoint or middleware literal) stays as written and emits a `css/missing-file` warning.
 
 ## Tokens and dark mode
 
@@ -2195,7 +2220,7 @@ default), changed form fields, focus and selection, scroll. The replay covers `s
 | `off` | nothing; the person reloads by hand |
 
 ```html
-<if test="page.update">
+<if page.update>
   <p role="status">New version. <button @click="reload">Reload</button></p>
 </if>
 ```
@@ -2246,9 +2271,9 @@ Source: https://pragma.leonavas.com/docs/cli.md
 | `pragma -V` | Prints the installed CLI version. |
 | `pragma new <dir>` | Creates an app with the fixed structure. Warns and keeps existing files if `<dir>` is not empty. |
 | `pragma dev [--port 5180] [--host 127.0.0.1] [--cf]` | Runs the dev server with WebSocket live reload. Shows an overlay on build errors while valid pages keep working. Starts Node >= 22 when `.server.js` exists. Prints `app/core-outdated` first if `.pragma/` is older than the CLI. `--cf`: Cloudflare bindings in dev (see below). |
-| `pragma check [--strict]` | Checks JS, HTML, CSS, accessibility, and WebMCP tools. `--strict` turns warnings into errors. |
-| `pragma build [--allow-outdated-core]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). `Fonts` is the size of the preloaded font files; over 100 kB the build prints a warning: ask the user before you change a font. Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). |
-| `pragma build --explain [route]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
+| `pragma check [--strict] [--json]` | Checks JS, HTML, CSS, accessibility, and WebMCP tools. `--strict` turns warnings into errors. `--json` prints structured diagnostics to stdout. |
+| `pragma build [--allow-outdated-core] [--json]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). `Fonts` is the size of the preloaded font files; over 100 kB the build prints a warning: ask the user before you change a font. Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). `--json` prints a machine-readable report to stdout. |
+| `pragma build --explain [route] [--json]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
 | `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Outside `.pragma/`, it only creates the skill links and adds them to `.gitignore` (see below). |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
@@ -2313,10 +2338,12 @@ Fix the root cause; do not work around a rule.
 | `pwa/manifest`, `pwa/icon`, `pwa/theme-color` | Fix the manifest linked by `<link rel="manifest">`: valid JSON, `name`, `start_url`, `display`, 192x192 and 512x512 icons whose files exist with those sizes, and a `<meta name="theme-color">` equal to `theme_color` (`routes.md`). |
 | `css/unknown-class`, `css/arbitrary-value` | Use classes from `classes.md` or custom classes per `css.md`. |
 | `css/utility-name` | In `lib/theme.css`, do not write a rule whose selector is only a utility name (`.flex`, `.hidden:hover`). Rename the class (`css.md`). |
+| `css/missing-file` (warning) | A root-relative `url(/...)` in CSS matches no file in `public/`, endpoint, or middleware literal. Put the file under `public/` or fix the path (`css.md`). |
 | `css/unmatched-selector` (warning) | A page or component selector matches no element its owner writes (slot content, child component markup). Wrap the outside part in `:global(…)` or move the style to the writer (`css.md`). |
 | `app/structure`, `app/route-conflict` | Follow structure and route rules (`structure.md`, `routes.md`). |
 | `app/layout-load` | `routes/_layout.server.js` exports only `load`, which returns what the layout shows (read it as `layout`) (`data.md`). |
 | `app/endpoint`, `app/middleware` | An endpoint exports only `GET`/`POST`/`PUT`/`PATCH`/`DELETE`; the middleware exports `handle` (`data.md`). |
+| `app/worker` | `routes/_worker.server.js` lives only in `routes/`, exports at least one named handler (`scheduled`, `queue`, `email`, `tail`) or Durable Object / entrypoint class, and cannot export `default` or `fetch` (`data.md`). |
 | `app/endpoint-json` (warning) | An endpoint answers JSON. Use `load` and actions for page data (`data.md`). |
 | `app/package` | Follow package rules (`packages.md`). |
 | `app/pragma-json` | Fix `pragma.json` (`structure.md`). |
@@ -2354,7 +2381,7 @@ Every `<form>` is an agent tool (`webmcp.md`).
 |---|---|
 | `client/` | HTML per route and assets. |
 | `server/worker.js` + `wrangler.jsonc` | Cloudflare Workers (resolves param pages via manifest, serves `_404.html` with 404, and serves `/assets/*` as `immutable`). Emitted when the app has a `*.server.js` or a `public/**/*.md`. `run_worker_first` sends every request, also prebuilt pages, through the worker, so middleware runs for them. `html_handling: "drop-trailing-slash"` serves `/a/index.html` at `/a` (200, no redirect to `/a/`). |
-| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). Emitted when the app has a `*.server.js`. |
+| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000, and optional `PRAGMA_ORIGIN`, e.g. `https://app.example`, when running behind a TLS reverse proxy). Emitted when the app has a `*.server.js`. |
 
 Every server (`dev`, `serve`, Workers, Node) serves a GET/HEAD for `/assets/*`, `/_pragma/*`, `/.well-known/*` or a file copied from `public/` as a file before routes and middleware, so a root param route (`routes/[id]/`) never captures `/favicon.svg` or `/robots.txt`. A missing `/.well-known/*` file is a 404; it never matches a `[param]`.
 
@@ -2427,7 +2454,7 @@ Then deploy with `npx wrangler@4 deploy` (no `--config`).
 2. Create the root `wrangler.jsonc` (above).
 3. Run `pragma dev --cf`.
 
-Without `--cf`, `pragma dev` is unchanged. A change to `wrangler.jsonc` or `.dev.vars` restarts the node server. On Node, only `env` from `cloudflare:workers` works; other `cloudflare:*` exports throw when used (`packages.md`).
+Without `--cf`, `pragma dev` is unchanged. A change to `wrangler.jsonc` or `.dev.vars` restarts the node server. `getPlatformProxy` does not run Durable Object classes exported by the app itself (`routes/_worker.server.js`); test those with `npx wrangler@4 dev`. On Node, only `env` from `cloudflare:workers` works; other `cloudflare:*` exports throw when used (`packages.md`).
 
 ### Workers runtime limits
 

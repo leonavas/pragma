@@ -182,8 +182,8 @@ function createStatic(root) {
   }
 }
 
-function toRequest(req) {
-  const url = `http://${req.headers.host ?? 'localhost'}${req.url}`
+function toRequest(req, origin) {
+  const url = `${origin ?? `http://${req.headers.host ?? 'localhost'}`}${req.url}`
   const headers = new Headers()
   for (const [k, v] of Object.entries(req.headers)) {
     if (k.startsWith(':')) continue
@@ -272,7 +272,8 @@ async function cloudflarePlatform(configPath) {
   return getPlatformProxy({ configPath, remoteBindings: true })
 }
 
-export function serve(handler, { root, port = 3000, service } = {}) {
+export function serve(handler, { root, port = 3000, service, origin = process.env.PRAGMA_ORIGIN } = {}) {
+  const baseOrigin = origin ? new URL(origin).origin : null
   const log = createLogger({ resource: resourceFrom(process.env, service), min: minSeverity(process.env), sink: writeLine })
   const assets = createStatic(root)
   const env = { ...process.env, ASSETS: assets }
@@ -289,7 +290,7 @@ export function serve(handler, { root, port = 3000, service } = {}) {
     : Promise.resolve()
   const server = createServer(async (req, res) => {
     try {
-      await send(res, await handler.fetch(toRequest(req), env, ctx), req.method)
+      await send(res, await handler.fetch(toRequest(req, baseOrigin), env, ctx), req.method)
     } catch (err) {
       log.error(messageOf(err), err)
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })

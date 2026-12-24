@@ -7,6 +7,7 @@
 | `x.server.js` | `ssr = true` | Renders `data` into the first HTML (SEO, link previews, LCP). |
 | `x.server.js` without `x.html` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Endpoint: returns a `Response` (files, streams, webhooks, WebSockets). |
 | `routes/_middleware.server.js` | `handle({ ...context, next })` | Runs before every request. |
+| `routes/_worker.server.js` | `scheduled`, `queue`, `email`, `tail`, classes | Extra Cloudflare Workers handlers and Durable Object / entrypoint exports. |
 | `_name.server.js` | helpers | Private to the folder; imported only by `.server.js` files. |
 
 `routes/shop/[id].server.js`:
@@ -124,6 +125,30 @@ export async function handle({ url, cookies, locals, env, next }) {
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
 - Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
 - A redirect also works for client navigation: the address bar shows `/login`.
+
+## Worker exports
+
+On Cloudflare Workers, export Durable Object classes, `WorkerEntrypoint` / `WorkflowEntrypoint` subclasses, or non-`fetch` handlers (`scheduled`, `queue`, `email`, `tail`) from `routes/_worker.server.js`:
+
+```js
+export class MailboxRoom {
+  constructor(state, env) {
+    this.state = state
+    this.env = env
+  }
+}
+
+export async function scheduled(controller, env, ctx) {
+  ctx.waitUntil(cleanup(env))
+}
+
+export async function email(message, env, ctx) {
+  ctx.waitUntil(ingest(message, env))
+}
+```
+
+- pragma owns `fetch`: exporting `default` or `fetch` from `routes/_worker.server.js` is an `app/worker` error.
+- Non-handler named exports (Durable Objects, entrypoints) are re-exported from `dist/server/worker.js`; handler exports (`scheduled`, `queue`, `email`, `tail`) are attached to its default export alongside `fetch`.
 
 ## Endpoints
 

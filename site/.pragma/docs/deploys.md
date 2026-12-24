@@ -47,7 +47,7 @@ default), changed form fields, focus and selection, scroll. The replay covers `s
 | `off` | nothing; the person reloads by hand |
 
 ```html
-<if test="page.update">
+<if page.update>
   <p role="status">New version. <button @click="reload">Reload</button></p>
 </if>
 ```

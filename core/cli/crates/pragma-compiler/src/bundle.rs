@@ -145,6 +145,9 @@ fn cache_key(root: &Path, prod: bool, entries: &[(String, String)], requests: &B
     for p in pkgs {
         h.write(mtime(&root.join("node_modules").join(p).join("package.json")).as_bytes());
     }
+    for r in requests.values() {
+        h.write(mtime(&r.resolved).as_bytes());
+    }
     crate::hash::short_hash(h.finish())
 }
 

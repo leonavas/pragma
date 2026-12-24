@@ -38,6 +38,7 @@ use std::path::{Component as PathPart, Path, PathBuf};
 pub enum Mode {
     Dev,
     Prod,
+    Check,
 }
 
 #[derive(Debug, Clone)]
@@ -78,10 +79,9 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport, Vec<Diagnostic>> {
 }
 
 pub fn check(root: &Path) -> Vec<Diagnostic> {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let out_dir = std::env::temp_dir().join(format!("pragma-check-{}-{nanos}", std::process::id()));
-    let (diags, _) = run(&BuildOptions { root: root.to_path_buf(), out_dir: out_dir.clone(), mode: Mode::Prod });
-    let _ = fs::remove_dir_all(&out_dir);
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let cache_dir = std::env::temp_dir().join("pragma-check-cache").join(short_hash(fnv(rel_str(&canonical).as_bytes())));
+    let (diags, _) = run(&BuildOptions { root: root.to_path_buf(), out_dir: cache_dir, mode: Mode::Check });
     diags
 }
 
@@ -161,11 +161,17 @@ struct Writer {
     root: PathBuf,
     written: HashSet<PathBuf>,
     failed: Vec<Diagnostic>,
+    dry_run: bool,
+    compressed: HashMap<String, (u64, u64)>,
 }
 
 impl Writer {
     fn write(&mut self, rel: &str, bytes: &[u8]) {
         let path = self.root.join(rel.trim_start_matches('/'));
+        if self.dry_run {
+            self.written.insert(path);
+            return;
+        }
         if fs::read(&path).is_ok_and(|cur| cur == bytes) {
             self.written.insert(path);
             return;
@@ -179,13 +185,19 @@ impl Writer {
 
     fn write_client(&mut self, rel: &str, bytes: &[u8], prod: bool) {
         self.write(rel, bytes);
-        if !prod || bytes.len() < 512 || !is_compressible(rel) {
+        if self.dry_run || !prod || bytes.len() < 512 || !is_compressible(rel) {
             return;
         }
-        if let Some(br) = brotli_compress(bytes) && br.len() < bytes.len() {
+        let br = brotli_compress(bytes);
+        let gz = gzip_compress(bytes);
+        self.compressed.insert(
+            rel.trim_start_matches('/').to_string(),
+            (gz.as_ref().map_or(0, |v| v.len() as u64), br.as_ref().map_or(0, |v| v.len() as u64)),
+        );
+        if let Some(br) = br && br.len() < bytes.len() {
             self.write(&format!("{rel}.br"), &br);
         }
-        if let Some(gz) = gzip_compress(bytes) && gz.len() < bytes.len() {
+        if let Some(gz) = gz && gz.len() < bytes.len() {
             self.write(&format!("{rel}.gz"), &gz);
         }
     }
@@ -440,6 +452,7 @@ fn module_graph(
 }
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const WORKER_HANDLERS: [&str; 4] = ["scheduled", "queue", "email", "tail"];
 
 fn check_endpoints(p: &Project, sources: &HashMap<PathBuf, String>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -478,6 +491,21 @@ fn check_endpoints(p: &Project, sources: &HashMap<PathBuf, String>) -> Vec<Diagn
         && !pragma_jslint::exported_names(src).iter().any(|n| n == "handle")
     {
         out.push(Diagnostic::error(m, 1, 1, "app/middleware", "export async function handle({ request, url, cookies, locals, next }) that returns next() or a Response"));
+    }
+    if let Some(w) = &p.worker
+        && let Some(src) = sources.get(w)
+    {
+        let names = pragma_jslint::exported_names(src);
+        if names.is_empty() {
+            out.push(Diagnostic::error(w, 1, 1, "app/worker", "routes/_worker.server.js exports nothing; export Cloudflare Worker handlers (scheduled, queue, email, tail) or Durable Object classes"));
+        }
+        for name in &names {
+            if name == "default" {
+                out.push(Diagnostic::error(w, 1, 1, "app/worker", "routes/_worker.server.js cannot export default; export named handlers (scheduled, queue, email, tail) and Durable Object or WorkerEntrypoint classes"));
+            } else if name == "fetch" {
+                out.push(Diagnostic::error(w, 1, 1, "app/worker", "routes/_worker.server.js cannot export fetch; pragma owns fetch (use routes/_middleware.server.js, endpoints, or pages)"));
+            }
+        }
     }
     out
 }
@@ -633,13 +661,16 @@ fn run(opts: &BuildOptions) -> (Vec<Diagnostic>, BuildReport) {
     let mut p = Project::load(&opts.root);
     let mut diags = std::mem::take(&mut p.diags);
     let mut report = BuildReport::default();
-    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new() };
+    let check_only = opts.mode == Mode::Check;
+    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new(), dry_run: check_only, compressed: HashMap::new() };
     let mut assets = PublicAssets::new(&opts.root, &p.public_files);
     let a = analyze(&p, &mut assets, &mut w, opts.mode == Mode::Prod, &mut diags);
     let client = emit_client(&p, &a, opts, &mut assets, &mut w, &mut report, &mut diags);
     emit_server(&p, &a, &client, opts, &mut w, &mut report, &mut diags);
-    for d in [layout::CLIENT, layout::SERVER] {
-        w.prune(&opts.out_dir.join(d));
+    if !check_only {
+        for d in [layout::CLIENT, layout::SERVER] {
+            w.prune(&opts.out_dir.join(d));
+        }
     }
     diags.append(&mut w.failed);
     for d in &mut diags {
@@ -720,6 +751,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     }
     unread_store_state(p, &sources, &scripts, diags);
 
+    let routes = links::Routes::new(p);
     let theme_src = p.theme_css.clone().unwrap_or_default();
     let css_comment = |path: &Path, src: &str, diags: &mut Vec<Diagnostic>| {
         for (line, col) in project::comment_positions(src, "/*") {
@@ -743,6 +775,24 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             };
             diags.push(Diagnostic::warning(path, line, col, "css/font-display", message));
         }
+        pragma_css::urls::each(src, |offset, url| {
+            if let Some((rel, _)) = split_public_url(url)
+                && !rel.starts_with("assets/")
+                && !rel.starts_with('_')
+            {
+                let req_path = format!("/{rel}");
+                if assets.file(url).is_none() && !routes.resolves_server(&req_path) {
+                    let (line, col) = html::line_col(src, offset);
+                    diags.push(Diagnostic::warning(
+                        path,
+                        line,
+                        col,
+                        "css/missing-file",
+                        format!("url({url}) matches no file in public/; put the file at public/{rel} or fix the path"),
+                    ));
+                }
+            }
+        });
     };
     css_comment(Path::new("lib/theme.css"), &theme_src, diags);
     let theme = pragma_css::parse_theme(&theme_src);
@@ -828,7 +878,6 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     let mut shared_classes: BTreeSet<String> = BTreeSet::new();
     let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().map(|pg| (pg, true))).collect();
     let mut missing_actions = actions::Missing::default();
-    let routes = links::Routes::new(p);
     let mut manifests = pwa::Manifests::default();
     for (page, is_404) in all_pages {
         let (mut exp, d) = expand::Expander::new(p, &scripts, &owned).page(page);
@@ -1025,6 +1074,7 @@ struct Size {
 
 fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &mut PublicAssets, w: &mut Writer, report: &mut BuildReport, diags: &mut Vec<Diagnostic>) -> Client {
     let prod = opts.mode == Mode::Prod;
+    let check_only = opts.mode == Mode::Check;
     let Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes } = a;
     let mut docs = Vec::with_capacity(outs.len());
     let kernel_js = p.framework.join(kernel::KERNEL);
@@ -1049,6 +1099,9 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         }
         pragma_css::base_css_for(&all_used)
     } else {
+        if check_only && let Err(e) = pragma_css::minify(theme_src) {
+            diags.push(Diagnostic::error("lib/theme.css", 1, 1, "css/syntax", e));
+        }
         String::from(pragma_css::base_css())
     };
     css.push('\n');
@@ -1059,10 +1112,12 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             Err(e) => diags.push(Diagnostic::error("lib/theme.css", 1, 1, "css/syntax", e)),
         }
         css = public_assets.rewrite(&css, w);
+    } else if check_only && let Err(e) = pragma_css::minify(&css) {
+        diags.push(Diagnostic::error("lib/theme.css", 1, 1, "css/syntax", e));
     }
     let css_url = if prod { format!("/assets/app-{}.css", hash8(css.as_bytes())) } else { "/assets/app.css".to_string() };
     w.write_url(&css_url, css.as_bytes(), prod);
-    let shared_css_gz = gzip_len(css.as_bytes());
+    let shared_css_gz = if check_only { 0 } else { gzip_len(css.as_bytes()) };
     let split_shared = prod && can_inline_sheet(&css);
     report.css_gzip_bytes = shared_css_gz;
 
@@ -1095,7 +1150,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         if prod {
             rcss = public_assets.rewrite(&rcss, w);
         }
-        let font_css = format!("{css}\n{rcss}");
+        let font_css = if check_only { String::new() } else { format!("{css}\n{rcss}") };
         let mut out = RouteCss { url: None, src: None, gz: 0, font_css };
         if !rcss.trim().is_empty() {
             if prod {
@@ -1106,11 +1161,14 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
                         diags.push(Diagnostic::error(file, 1, 1, "css/syntax", e));
                     }
                 }
+            } else if check_only && let Err(e) = pragma_css::minify(&rcss) {
+                let file = o.page.css.as_deref().unwrap_or(&p.files[o.page.html as usize]);
+                diags.push(Diagnostic::error(file, 1, 1, "css/syntax", e));
             }
             let css_name = url_safe(&o.page.out_name);
             let url = if prod { format!("/assets/css/{css_name}-{}.css", hash8(rcss.as_bytes())) } else { format!("/assets/css/{css_name}.css") };
             w.write_url(&url, rcss.as_bytes(), prod);
-            out.gz = gzip_len(rcss.as_bytes());
+            out.gz = if check_only { 0 } else { gzip_len(rcss.as_bytes()) };
             out.url = Some(url);
             out.src = Some(rcss);
         }
@@ -1178,6 +1236,21 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     let out_abs = std::path::absolute(&opts.out_dir).unwrap_or_else(|_| opts.out_dir.clone());
     if let Some(b) = bundle::bundle(&opts.root, &out_abs.join(".cache/npm"), prod, &requests, diags) {
         link_packages(&mut mods, &b, diags);
+    }
+    if check_only {
+        for o in outs {
+            w.write_url(&format!("/{}.html", o.page.out_name), &[], false);
+        }
+        w.write_url(&format!("/{}", layout::MANIFEST), &[], false);
+        w.write_url("/_pragma/build.json", &[], false);
+        for f in &p.public_files {
+            let rel = rel_str(f.strip_prefix("public").unwrap());
+            let target = format!("client/{rel}");
+            if w.has(&target) {
+                diags.push(Diagnostic::error(f, 1, 1, "app/structure", format!("public/{rel} conflicts with a file generated by the build")));
+            }
+        }
+        return Client { mods, deps, docs: Vec::new(), build: String::new() };
     }
     let packages = mods.iter().flat_map(|(path, m)| {
         m.imports.iter().filter(|(imp, _)| pragma_jslint::is_package(&imp.spec)).filter_map(move |(imp, t)| t.clone().map(|t| ((path.clone(), imp.spec.clone()), t)))
@@ -1288,12 +1361,18 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     }
     let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| is_npm(k)).map(|(k, u)| (u.as_str(), k)).collect();
     let url_paths: HashMap<&str, &PathBuf> = urls.iter().map(|(k, u)| (u.as_str(), k)).collect();
+    let compressed = std::mem::take(&mut w.compressed);
     let mut sizes: HashMap<String, Size> = HashMap::new();
     let mut size_of = |u: &str| -> Size {
         *sizes.entry(u.to_string()).or_insert_with(|| {
             let Some(code) = js.get(u) else { return Size::default() };
             let b = code.as_bytes();
-            Size { raw: b.len() as u64, gz: gzip_len(b), br: brotli_compress(b).map_or(0, |c| c.len() as u64) }
+            let key = format!("{}{u}", layout::CLIENT);
+            let (gz, br) = match compressed.get(key.trim_start_matches('/')).copied() {
+                Some((gz, br)) if gz > 0 && br > 0 => (gz, br),
+                _ => (gzip_len(b), brotli_compress(b).map_or(0, |c| c.len() as u64)),
+            };
+            Size { raw: b.len() as u64, gz, br }
         })
     };
 
@@ -1530,18 +1609,21 @@ struct ServerRoute {
 }
 
 fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, w: &mut Writer, report: &mut BuildReport, diags: &mut Vec<Diagnostic>) {
+    let check_only = opts.mode == Mode::Check;
     let (sources, deps, mods) = (&a.sources, &client.deps, &client.mods);
     let mut server_routes = Vec::new();
-    for (o, doc) in a.outs.iter().zip(&client.docs) {
+    for (i, o) in a.outs.iter().enumerate() {
         if let Some(server) = &o.page.server {
             let mut ssr_scripts = SsrScripts::default();
-            let (template, shell) = if o.server_only {
-                (compile::bare_ops(&o.exp.body, &o.bodies), Value::String(doc.clone()))
+            let (template, shell) = if check_only {
+                (Value::Null, Value::Null)
+            } else if o.server_only {
+                (compile::bare_ops(&o.exp.body, &o.bodies), Value::String(client.docs[i].clone()))
             } else if o.ssr {
                 let ops = compile::ops(compile::page_content(&o.exp.body), &o.scripted(), &o.bodies);
                 (ssr_scripts.page, ssr_scripts.components) = o.server_scripts(mods);
                 ssr_scripts.lazy.extend(ssr_scripts.page.iter().chain(ssr_scripts.components.iter().map(|(_, m)| m)).filter(|m| reaches_npm(mods, m)).cloned());
-                (ops, Value::String(doc.clone()))
+                (ops, Value::String(client.docs[i].clone()))
             } else {
                 (Value::Null, Value::Null)
             };
@@ -1550,7 +1632,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
     }
     let has_public_md = p.public_files.iter().any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")));
     diags.extend(check_endpoints(p, sources));
-    report.has_server = !server_routes.is_empty() || !p.endpoints.is_empty() || p.middleware.is_some() || p.layout_server.is_some();
+    report.has_server = !server_routes.is_empty() || !p.endpoints.is_empty() || p.middleware.is_some() || p.layout_server.is_some() || p.worker.is_some();
     let emit_worker = report.has_server || has_public_md;
     let handler = p.framework.join("server/handler.js");
     let node_adapter = p.framework.join("server/node.mjs");
@@ -1569,25 +1651,39 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         entries.extend(server_routes.iter().map(|r| r.server.clone()));
         entries.extend(p.endpoints.iter().map(|e| e.file.clone()));
         entries.extend(p.middleware.clone());
+        entries.extend(p.worker.clone());
         entries.extend(p.layout_server.clone());
         entries.extend(script_ids.keys().cloned());
         entries.retain(|e| opts.root.join(e).is_file() || sources.contains_key(e));
         let smods = module_graph(p, &entries, false, sources, deps, &mut BTreeMap::new(), diags);
         let mut wasm: BTreeMap<String, PathBuf> = BTreeMap::new();
         for (path, m) in &smods {
-            let out_rel = deps::asset_path(&rel_str(path));
+            let path_rel = rel_str(path);
+            let out_rel = deps::asset_path(&path_rel);
             let dir = path.parent().unwrap_or(Path::new(""));
             let mut moved: HashMap<&str, String> = HashMap::new();
             for (imp, t) in &m.imports {
                 if let Some(t) = t.as_ref().filter(|t| is_wasm(t)) {
-                    wasm.insert(deps::asset_path(&rel_str(t)), t.clone());
+                    let target_rel = rel_str(t);
+                    let target_out = deps::asset_path(&target_rel);
+                    wasm.insert(target_out.clone(), t.clone());
+                    if target_out != target_rel {
+                        moved.insert(&imp.spec, relative_spec(&out_rel, &target_out));
+                    }
                 } else if t.is_none() && pragma_jslint::is_package(&imp.spec) && let Some(file) = deps.resolve_server_wasm(dir, &imp.spec) {
                     let out = deps::asset_path(&rel_str(&file));
                     moved.insert(&imp.spec, relative_spec(&out_rel, &out));
                     wasm.insert(out, file);
-                } else if imp.spec == "pragma/server" && let Some(t) = t {
-                    moved.insert(&imp.spec, relative_spec(&out_rel, &deps::asset_path(&rel_str(t))));
+                } else if let Some(t) = t {
+                    let target_rel = rel_str(t);
+                    let target_out = deps::asset_path(&target_rel);
+                    if imp.spec == "pragma/server" || ((target_out != target_rel) != (out_rel != path_rel)) || imp.spec.starts_with('/') {
+                        moved.insert(&imp.spec, relative_spec(&out_rel, &target_out));
+                    }
                 }
+            }
+            if check_only {
+                continue;
             }
             if moved.is_empty() {
                 w.write(&format!("server/{out_rel}"), m.src.as_bytes());
@@ -1598,10 +1694,19 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             }
         }
         for (out, file) in &wasm {
+            if check_only {
+                if let Err(e) = fs::metadata(opts.root.join(file)) {
+                    diags.push(Diagnostic::error(file, 1, 1, deps::RULE_PACKAGE, format!("cannot read {}: {e}", rel_str(file))));
+                }
+                continue;
+            }
             match fs::read(opts.root.join(file)) {
                 Ok(bytes) => w.write(&format!("server/{out}"), &bytes),
                 Err(e) => diags.push(Diagnostic::error(file, 1, 1, deps::RULE_PACKAGE, format!("cannot read {}: {e}", rel_str(file)))),
             }
+        }
+        if check_only {
+            return;
         }
         let public_urls: Vec<String> = p.public_files.iter().filter_map(|f| f.strip_prefix("public").ok()).map(|f| format!("/{}", rel_str(f))).collect();
         let mut worker = format!("import {{ createHandler }} from './{}'\n", deps::asset_path(&rel_str(&handler)));
@@ -1627,7 +1732,33 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         if let Some(l) = &p.layout_server {
             worker.push_str(&format!("import * as layout from {}\n", import_spec(l)));
         }
-        worker.push_str("\nexport default createHandler({\n");
+        let mut worker_handlers: Vec<String> = Vec::new();
+        let mut worker_exports: Vec<String> = Vec::new();
+        if let Some(wf) = &p.worker {
+            if let Some(src) = sources.get(wf) {
+                for name in pragma_jslint::exported_names(src) {
+                    if name == "default" || name == "fetch" {
+                        continue;
+                    }
+                    if WORKER_HANDLERS.contains(&name.as_str()) {
+                        worker_handlers.push(name);
+                    } else {
+                        worker_exports.push(name);
+                    }
+                }
+            }
+            if !worker_handlers.is_empty() {
+                worker.push_str(&format!("import {{ {} }} from {}\n", worker_handlers.join(", "), import_spec(wf)));
+            }
+            if !worker_exports.is_empty() {
+                worker.push_str(&format!("export {{ {} }} from {}\n", worker_exports.join(", "), import_spec(wf)));
+            }
+        }
+        if worker_handlers.is_empty() {
+            worker.push_str("\nexport default createHandler({\n");
+        } else {
+            worker.push_str("\nconst handler = createHandler({\n");
+        }
         worker.push_str(&format!("  service: {},\n", json!(p.config.name)));
         if !client.build.is_empty() {
             worker.push_str(&format!("  build: {},\n", json!(client.build)));
@@ -1659,7 +1790,11 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         for (i, e) in p.endpoints.iter().enumerate() {
             worker.push_str(&format!("    {{ pattern: {}, endpoint: e{i}, file: {} }},\n", json!(e.pattern), json!(rel_str(&e.file))));
         }
-        worker.push_str("  ],\n})\n");
+        if worker_handlers.is_empty() {
+            worker.push_str("  ],\n})\n");
+        } else {
+            worker.push_str(&format!("  ],\n}})\n\nexport default {{\n  fetch: handler.fetch,\n  {},\n}}\n", worker_handlers.join(",\n  ")));
+        }
         w.write("server/worker.js", worker.as_bytes());
         w.write("server/package.json", b"{ \"type\": \"module\" }\n");
         if report.has_server {

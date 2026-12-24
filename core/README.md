@@ -9,7 +9,7 @@ Agent-first both ways: agents build with it, and the apps work for agents. Every
 WebMCP tool by default (checked by `pragma check`), and pages can serve markdown to fetch agents
 ([docs/webmcp.md](docs/webmcp.md)).
 
-- v0 contract: [SPEC.md](SPEC.md). Decisions and rationale: [DECISIONS.md](DECISIONS.md).
+- v0 contract: [SPEC.md](SPEC.md). Decisions and rationale: [DECISIONS.md](DECISIONS.md). Roadmap to v1.0: [ROADMAP.md](ROADMAP.md).
 - Tests: [TESTING.md](TESTING.md). Agent team rules: [TEAM.md](TEAM.md).
 
 ## Repository layout
@@ -59,8 +59,7 @@ Pending:
 - Site copy still describes the old model in `site/routes/guide.html` (Performance list, head order
   with route JSON and boot module). The build tables and sizes on the site and the OG image are
   measured with v0.4.6 (starter `/` 6.7 kB gzip).
-- CLI help says "HTML, CSS and JS without a framework" (`pragma-cli/src/lib.rs`, and the copy in
-  `site/routes/guide.html`): align with "a small, opinionated framework".
+- Done: CLI help and `site/routes/guide.html` aligned with "a small, opinionated framework".
 
 ## First paint equals final state (v3chat feedback, 2026-11-23, not released)
 

@@ -315,3 +315,29 @@ test('registerNodeHooks makes a .wasm import a WebAssembly.Module, as on Workers
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('serve origin option overrides request URL origin and sets Secure cookies', async () => {
+  const proxyHandler = createHandler({
+    routes: [
+      {
+        pattern: '/whoami',
+        endpoint: {
+          GET: ({ url, cookies }) => {
+            cookies.set('session', 'abc')
+            return new Response(url.href)
+          },
+        },
+      },
+    ],
+  })
+  const proxyServer = serve(proxyHandler, { root, port: 0, origin: 'https://app.example' })
+  await once(proxyServer, 'listening')
+  try {
+    const res = await fetch(`http://127.0.0.1:${proxyServer.address().port}/whoami?next=/app`)
+    assert.equal(res.status, 200)
+    assert.equal(await res.text(), 'https://app.example/whoami?next=/app')
+    assert.match(res.headers.getSetCookie()[0], /;\s*Secure\b/)
+  } finally {
+    proxyServer.close()
+  }
+})

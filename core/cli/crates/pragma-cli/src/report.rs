@@ -71,21 +71,87 @@ pub fn print_diagnostics(root: &Path, diagnostics: &[Diagnostic]) {
     }
 }
 
+fn diagnostic_value(root: &Path, d: &Diagnostic) -> Value {
+    serde_json::json!({
+        "file": relative(root, &d.file).display().to_string(),
+        "line": d.line,
+        "column": d.column,
+        "rule": d.rule,
+        "message": d.message,
+        "severity": d.severity.as_str(),
+    })
+}
+
 pub fn diagnostics_json(root: &Path, diagnostics: &[Diagnostic]) -> String {
-    let items: Vec<_> = diagnostics
-        .iter()
-        .map(|d| {
+    let items: Vec<_> = diagnostics.iter().map(|d| diagnostic_value(root, d)).collect();
+    Value::Array(items).to_string()
+}
+
+pub fn check_json(root: &Path, diagnostics: &[Diagnostic]) -> String {
+    let errors = diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+    let warnings = diagnostics.len() - errors;
+    let items: Vec<_> = diagnostics.iter().map(|d| diagnostic_value(root, d)).collect();
+    serde_json::json!({
+        "ok": errors == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "diagnostics": items,
+    })
+    .to_string()
+}
+
+pub fn build_error_json(root: &Path, diagnostics: &[Diagnostic]) -> String {
+    let items: Vec<_> = diagnostics.iter().map(|d| diagnostic_value(root, d)).collect();
+    serde_json::json!({
+        "ok": false,
+        "diagnostics": items,
+    })
+    .to_string()
+}
+
+pub fn build_json(root: &Path, report: &BuildReport, duration_ms: u128, route: Option<&str>) -> Result<String, String> {
+    let pages: Vec<_> = report.pages.iter().filter(|p| route.is_none_or(|r| p.pattern == r)).collect();
+    if let (Some(r), true) = (route, pages.is_empty()) {
+        let all: Vec<&str> = report.pages.iter().map(|p| p.pattern.as_str()).collect();
+        return Err(format!("no route '{r}'; routes: {}", all.join(", ")));
+    }
+    let warnings: Vec<_> = report.warnings.iter().map(|d| diagnostic_value(root, d)).collect();
+    let pages_json: Vec<_> = pages
+        .into_iter()
+        .map(|p| {
+            let fonts: Vec<_> = p.fonts.iter().map(|(url, bytes)| serde_json::json!({ "url": url, "bytes": bytes })).collect();
+            let pulls: Vec<_> = p
+                .pulls
+                .iter()
+                .map(|pull| serde_json::json!({ "module": pull.module, "file": pull.file.display().to_string(), "line": pull.line, "construct": pull.construct }))
+                .collect();
+            let chunks: Vec<_> = p
+                .chunks
+                .iter()
+                .map(|chunk| serde_json::json!({ "url": chunk.url, "gzip_bytes": chunk.gzip_bytes, "contents": chunk.contents }))
+                .collect();
             serde_json::json!({
-                "file": relative(root, &d.file).display().to_string(),
-                "line": d.line,
-                "column": d.column,
-                "rule": d.rule,
-                "message": d.message,
-                "severity": d.severity.as_str(),
+                "pattern": p.pattern,
+                "js_raw_bytes": p.js_raw_bytes,
+                "js_gzip_bytes": p.js_gzip_bytes,
+                "js_brotli_bytes": p.js_brotli_bytes,
+                "css_gzip_bytes": p.css_gzip_bytes,
+                "critical_css_gzip_bytes": p.critical_css_gzip_bytes,
+                "fonts": fonts,
+                "pulls": pulls,
+                "chunks": chunks,
             })
         })
         .collect();
-    Value::Array(items).to_string()
+    Ok(serde_json::json!({
+        "ok": true,
+        "duration_ms": duration_ms,
+        "has_server": report.has_server,
+        "css_gzip_bytes": report.css_gzip_bytes,
+        "warnings": warnings,
+        "pages": pages_json,
+    })
+    .to_string())
 }
 
 const INLINE_CSS_MAX: u64 = 14 * 1024;

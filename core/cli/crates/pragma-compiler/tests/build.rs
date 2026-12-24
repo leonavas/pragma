@@ -2595,3 +2595,90 @@ fn page_stale_and_update_are_paths() {
     expect(&d, "html/invalid-path", PAGE, 3);
     assert!(found[0].message.contains("page.stale and page.update"), "{}", found[0].message);
 }
+
+#[test]
+fn css_missing_file_warns_unless_public_endpoint_or_middleware() {
+    let css = "@layer components {\n  .a { background: url('/img/present.svg'); }\n  .b { background: url('/img/missing.png'); }\n  .c { background: url('/files/banner.png'); }\n  .d { background: url('/mw/logo.png'); }\n  .e { background: url('/assets/skip.png'); }\n  .f { background: url('https://cdn.example/x.png'); }\n  .g { background: url('relative.png'); }\n}\n";
+    let d = check_with(&[
+        ("lib/theme.css", Some(css)),
+        ("public/img/present.svg", Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")),
+        ("routes/files/[name].server.js", Some("export function GET() {\n  return new Response('ok')\n}\n")),
+        ("routes/_middleware.server.js", Some("export async function handle({ url, next }) {\n  if (url.pathname.startsWith('/mw/')) return new Response('ok')\n  return next()\n}\n")),
+    ]);
+    let found: Vec<&Diagnostic> = d.iter().filter(|x| x.rule == "css/missing-file").collect();
+    assert_eq!(found.len(), 1, "{d:#?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert_eq!(found[0].file, Path::new("lib/theme.css"));
+    assert_eq!(found[0].line, 3);
+    assert!(found[0].message.contains("/img/missing.png"), "{}", found[0].message);
+}
+
+#[test]
+fn worker_server_exports_handlers_and_durable_objects() {
+    let worker_src = "export class MailboxDO {\n  constructor(state, env) {\n    this.state = state\n    this.env = env\n  }\n}\n\nexport async function email(message, env) {\n  return Boolean(message && env)\n}\n\nexport async function scheduled(controller, env) {\n  return Boolean(controller && env)\n}\n";
+    let t = app_with(&[("routes/_worker.server.js", Some(worker_src))]);
+    let root = t.0.join("app");
+    let diags = check(&root);
+    assert!(diags.is_empty(), "{diags:#?}");
+    let out = t.0.join("dist");
+    let report = build(&BuildOptions { root, out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    assert!(report.has_server);
+    let worker = fs::read_to_string(out.join("server/worker.js")).unwrap();
+    assert!(worker.contains("import { email, scheduled } from \"./routes/_worker.server.js\""), "{worker}");
+    assert!(worker.contains("export { MailboxDO } from \"./routes/_worker.server.js\""), "{worker}");
+    assert!(worker.contains("const handler = createHandler({"), "{worker}");
+    assert!(worker.contains("export default {\n  fetch: handler.fetch,\n  email,\n  scheduled,\n}"), "{worker}");
+    assert!(out.join("server/routes/_worker.server.js").is_file());
+
+    let bad_default = check_with(&[("routes/_worker.server.js", Some("export default {}\n"))]);
+    expect(&bad_default, "app/worker", "routes/_worker.server.js", 1);
+
+    let bad_fetch = check_with(&[("routes/_worker.server.js", Some("export function fetch() {\n  return new Response('no')\n}\n"))]);
+    expect(&bad_fetch, "app/worker", "routes/_worker.server.js", 1);
+
+    let empty = check_with(&[("routes/_worker.server.js", Some("const internal = 1\n"))]);
+    expect(&empty, "app/worker", "routes/_worker.server.js", 1);
+
+    let nested = check_with(&[("routes/sub/_worker.server.js", Some("export class Room {}\n"))]);
+    expect(&nested, "app/worker", "routes/sub/_worker.server.js", 1);
+}
+
+#[test]
+fn server_relative_pragma_import_is_rewritten_to_core() {
+    let t = app_with(&[
+        ("routes/meta.server.js", Some("import { MANIFEST } from '../.pragma/contract.js'\n\nexport function GET() {\n  return new Response(MANIFEST)\n}\n")),
+    ]);
+    let root = t.0.join("app");
+    fs::rename(root.join("core"), root.join(".pragma")).unwrap();
+    fs::write(root.join(".pragma/contract.js"), "export const MANIFEST = '/_pragma/manifest.json'\n").unwrap();
+    let diags = check(&root);
+    assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:#?}");
+    let out = t.0.join("dist");
+    build(&BuildOptions { root, out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let emitted = fs::read_to_string(out.join("server/routes/meta.server.js")).unwrap();
+    assert!(emitted.contains("'../core/contract.js'"), "{emitted}");
+    assert!(!emitted.contains(".pragma"), "{emitted}");
+    assert!(out.join("server/core/contract.js").is_file());
+}
+
+#[test]
+fn check_mode_catches_errors_without_touching_app_dir() {
+    let theme = format!("{}\n.broken:nth-child(bad) {{ color: red; }}\n", fs::read_to_string(fixture().join("lib/theme.css")).unwrap());
+    let t = app_with(&[
+        ("lib/theme.css", Some(&theme)),
+        ("package.json", Some("{\"name\":\"shop\",\"dependencies\":{\"demo\":\"1.0.0\"}}")),
+        ("node_modules/demo/package.json", Some("{\"name\":\"demo\",\"version\":\"1.0.0\",\"type\":\"module\",\"main\":\"index.js\"}")),
+        ("node_modules/demo/index.js", Some("export const ok = 1\n")),
+        ("routes/index.js", Some("import { missing } from 'demo'\n\nlet ready = Boolean(missing)\n\nfunction flip() {\n  ready = !ready\n}\n")),
+        ("routes/bad.server.js", Some("import { nope } from './absent.js'\n\nexport function GET() {\n  return new Response(String(nope))\n}\n")),
+        ("public/_pragma/manifest.json", Some("{}")),
+    ]);
+    let root = t.0.join("app");
+    let diags = check(&root);
+    assert!(diags.iter().any(|d| d.rule == "css/syntax"), "{diags:#?}");
+    assert!(diags.iter().any(|d| d.rule == "js/import" && d.message.contains("missing")), "{diags:#?}");
+    assert!(diags.iter().any(|d| d.rule == "js/import" && d.message.contains("./absent.js")), "{diags:#?}");
+    assert!(diags.iter().any(|d| d.rule == "app/structure" && d.message.contains("conflicts")), "{diags:#?}");
+    assert!(!root.join("dist").exists());
+    assert!(!root.join(".pragma/dev").exists());
+}

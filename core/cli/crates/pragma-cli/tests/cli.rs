@@ -72,3 +72,43 @@ fn a_build_that_cannot_write_its_output_fails() {
     assert!(stderr.contains("dist/client/index.html") && stderr.contains("error [app/output] cannot write"), "{stderr}");
     assert!(!stdout.contains("built in"), "{stdout}");
 }
+
+#[test]
+fn check_and_build_json_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    create(app).unwrap();
+
+    let ok_check = pragma(app, &["check", "--strict", "--json"]);
+    assert_eq!(ok_check.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok_check.stderr));
+    let parsed: serde_json::Value = serde_json::from_slice(&ok_check.stdout).unwrap();
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["errors"], 0);
+    assert_eq!(parsed["warnings"], 0);
+    assert!(parsed["diagnostics"].as_array().unwrap().is_empty());
+
+    let ok_build = pragma(app, &["build", "--explain", "/", "--json"]);
+    assert_eq!(ok_build.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok_build.stderr));
+    let parsed_build: serde_json::Value = serde_json::from_slice(&ok_build.stdout).unwrap();
+    assert_eq!(parsed_build["ok"], true);
+    assert!(parsed_build["duration_ms"].is_u64());
+    let pages = parsed_build["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["pattern"], "/");
+    assert!(pages[0]["js_gzip_bytes"].is_u64());
+    assert!(pages[0]["chunks"].is_array());
+    assert!(pages[0]["pulls"].is_array());
+
+    fs::write(app.join("routes/index.html"), "<title>Home</title>\n<img src=\"/hero.png\">\n").unwrap();
+    let warn_check = pragma(app, &["check", "--json"]);
+    assert_eq!(warn_check.status.code(), Some(0));
+    let warn_json: serde_json::Value = serde_json::from_slice(&warn_check.stdout).unwrap();
+    assert_eq!(warn_json["ok"], true);
+    assert!(warn_json["warnings"].as_u64().unwrap() >= 1);
+
+    let strict_check = pragma(app, &["check", "--strict", "--json"]);
+    assert_eq!(strict_check.status.code(), Some(1));
+    let strict_json: serde_json::Value = serde_json::from_slice(&strict_check.stdout).unwrap();
+    assert_eq!(strict_json["ok"], false);
+    assert!(strict_json["errors"].as_u64().unwrap() >= 1);
+}

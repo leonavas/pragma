@@ -37,26 +37,36 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 URL="$BASE_URL/$ARCHIVE"
 echo "Downloading pragma ($TARGET, $VERSION)..."
-if curl -fsSL "$URL" -o "$TMP_DIR/pragma.tar.gz" 2>/dev/null; then
-  if curl -fsSL "$BASE_URL/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
-    EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "$TMP_DIR/SHA256SUMS.txt")"
-    if [ -n "$EXPECTED" ]; then
-      if command -v sha256sum >/dev/null 2>&1; then
-        ACTUAL="$(sha256sum "$TMP_DIR/pragma.tar.gz" | awk '{ print $1 }')"
-      elif command -v shasum >/dev/null 2>&1; then
-        ACTUAL="$(shasum -a 256 "$TMP_DIR/pragma.tar.gz" | awk '{ print $1 }')"
-      else
-        ACTUAL=""
-      fi
-      if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$EXPECTED" ]; then
-        echo "Checksum mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL)" >&2
-        exit 1
-      fi
-    fi
-  fi
-else
+if ! curl -fsSL "$URL" -o "$TMP_DIR/pragma.tar.gz"; then
   echo "Failed to download $URL" >&2
   echo "See the releases at https://github.com/$REPO/releases" >&2
+  exit 1
+fi
+if ! curl -fsSL "$BASE_URL/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt"; then
+  echo "Failed to download SHA256SUMS.txt; refusing to install unverified archive" >&2
+  exit 1
+fi
+EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "$TMP_DIR/SHA256SUMS.txt" | tr 'A-Z' 'a-z')"
+if [ -z "$EXPECTED" ]; then
+  echo "SHA256SUMS.txt has no checksum for $ARCHIVE; refusing to install unverified archive" >&2
+  exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL="$(sha256sum "$TMP_DIR/pragma.tar.gz" | awk '{ print $1 }' | tr 'A-Z' 'a-z')"
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL="$(shasum -a 256 "$TMP_DIR/pragma.tar.gz" | awk '{ print $1 }' | tr 'A-Z' 'a-z')"
+elif command -v openssl >/dev/null 2>&1; then
+  ACTUAL="$(openssl dgst -sha256 "$TMP_DIR/pragma.tar.gz" | awk '{ print $NF }' | tr 'A-Z' 'a-z')"
+else
+  echo "Could not compute SHA-256 checksum (sha256sum, shasum, or openssl not found); refusing to install" >&2
+  exit 1
+fi
+if [ -z "$ACTUAL" ]; then
+  echo "Could not compute SHA-256 checksum for $ARCHIVE; refusing to install" >&2
+  exit 1
+fi
+if [ "$ACTUAL" != "$EXPECTED" ]; then
+  echo "Checksum mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL)" >&2
   exit 1
 fi
 

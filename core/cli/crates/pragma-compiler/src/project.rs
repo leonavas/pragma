@@ -54,6 +54,7 @@ pub struct Project {
     pub pages: Vec<Page>,
     pub endpoints: Vec<Endpoint>,
     pub middleware: Option<PathBuf>,
+    pub worker: Option<PathBuf>,
     pub layout_server: Option<PathBuf>,
     pub components: HashMap<PathBuf, BTreeMap<String, Component>>,
     pub stores: BTreeMap<String, PathBuf>,
@@ -210,6 +211,7 @@ impl Project {
             pages: Vec::new(),
             endpoints: Vec::new(),
             middleware: None,
+            worker: None,
             layout_server: None,
             components: HashMap::new(),
             stores: BTreeMap::new(),
@@ -405,6 +407,12 @@ impl Project {
                         self.middleware = Some(f.clone());
                     } else {
                         self.err(f, 1, 1, "app/middleware", "middleware lives only in routes/_middleware.server.js; it runs for every request, so check url.pathname there");
+                    }
+                } else if file_name == "_worker.server.js" {
+                    if s == "routes/_worker.server.js" {
+                        self.worker = Some(f.clone());
+                    } else {
+                        self.err(f, 1, 1, "app/worker", "worker exports live only in routes/_worker.server.js");
                     }
                 } else if s == "routes/_layout.server.js" {
                     self.layout_server = Some(f.clone());

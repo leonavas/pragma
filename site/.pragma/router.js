@@ -40,9 +40,13 @@ const link = el => {
   return a && !a.target && !a.hasAttribute('download') && !a.hasAttribute('data-reload') && a.origin === loc.origin ? a : null
 }
 
+let preloaded
 function preload(m) {
+  preloaded ??= new Set([...qa('link[rel=modulepreload]')].map(el => el.href))
   const href = new URL(m, loc.href).href
-  if (![...qa('link[rel=modulepreload]')].some(el => el.href === href)) d.head.append(Object.assign(d.createElement('link'), { rel: 'modulepreload', href }))
+  if (preloaded.has(href)) return
+  preloaded.add(href)
+  d.head.append(Object.assign(d.createElement('link'), { rel: 'modulepreload', href }))
 }
 
 async function prefetch(href, warm) {
