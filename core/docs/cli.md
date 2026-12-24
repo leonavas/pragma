@@ -113,7 +113,7 @@ Every `<form>` is an agent tool (`webmcp.md`).
 |---|---|
 | `client/` | HTML per route and assets. |
 | `server/worker.js` + `wrangler.jsonc` | Cloudflare Workers (resolves param pages via manifest, serves `_404.html` with 404, and serves `/assets/*` as `immutable`). Emitted when the app has a `*.server.js` or a `public/**/*.md`. `run_worker_first` sends every request, also prebuilt pages, through the worker, so middleware runs for them. `html_handling: "drop-trailing-slash"` serves `/a/index.html` at `/a` (200, no redirect to `/a/`). |
-| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). Emitted when the app has a `*.server.js`. |
+| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). Behind a TLS reverse proxy, set `PRAGMA_ORIGIN` (e.g. `https://app.example`): requests use that origin instead of `http://<Host>`. `pragma dev` and `pragma serve` ignore it. Emitted when the app has a `*.server.js`. |
 
 Every server (`dev`, `serve`, Workers, Node) serves a GET/HEAD for `/assets/*`, `/_pragma/*`, `/.well-known/*` or a file copied from `public/` as a file before routes and middleware, so a root param route (`routes/[id]/`) never captures `/favicon.svg` or `/robots.txt`. A missing `/.well-known/*` file is a 404; it never matches a `[param]`.
 

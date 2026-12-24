@@ -259,7 +259,8 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   that path. Only JS `call`/`stream` reach actions (forms go through `@submit`), so nothing
   legitimate sends form data. No headers passes because CSRF needs a browser and a browser
   sends `Origin` on every cross-origin POST; curl and agents keep working. Host-only compare
-  (no scheme) because the Node adapter builds `http://` URLs behind TLS proxies;
+  (no scheme) because the Node adapter builds `http://` URLs behind TLS proxies unless
+  `PRAGMA_ORIGIN` gives the public origin (an explicit setting, never a request header);
   `X-Forwarded-Host` is not trusted anywhere, so it is not used here. Same shape as Go 1.25
   `CrossOriginProtection`. Endpoints stay unchecked (webhooks are cross-site by design).
 - **[superseded]** SSR via `HTMLRewriter` on Workers and `lol_html` in `pragma serve`: replaced
