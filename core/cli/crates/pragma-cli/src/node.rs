@@ -48,6 +48,7 @@ impl Node {
             Err(e) => return eprintln!("{} no free port for node: {e}", report::err().red("error")),
         };
         let mut cmd = Command::new("node");
+        cmd.env_remove("PRAGMA_ORIGIN");
         if self.dev && std::env::var_os("PRAGMA_LOG_LEVEL").is_none() {
             cmd.env("PRAGMA_LOG_LEVEL", "debug");
         }
