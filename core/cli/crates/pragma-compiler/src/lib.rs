@@ -69,7 +69,7 @@ pub struct BuildReport {
 }
 
 pub fn build(opts: &BuildOptions) -> Result<BuildReport, Vec<Diagnostic>> {
-    let (diags, mut report) = run(opts);
+    let (diags, mut report) = run(opts, false);
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
@@ -80,7 +80,7 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport, Vec<Diagnostic>> {
 pub fn check(root: &Path) -> Vec<Diagnostic> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let out_dir = std::env::temp_dir().join(format!("pragma-check-{}-{nanos}", std::process::id()));
-    let (diags, _) = run(&BuildOptions { root: root.to_path_buf(), out_dir: out_dir.clone(), mode: Mode::Prod });
+    let (diags, _) = run(&BuildOptions { root: root.to_path_buf(), out_dir: out_dir.clone(), mode: Mode::Prod }, true);
     let _ = fs::remove_dir_all(&out_dir);
     diags
 }
@@ -162,6 +162,7 @@ struct Writer {
     written: HashSet<PathBuf>,
     failed: Vec<Diagnostic>,
     compressed: HashMap<String, (u64, u64)>,
+    check: bool,
 }
 
 impl Writer {
@@ -180,7 +181,7 @@ impl Writer {
 
     fn write_client(&mut self, rel: &str, bytes: &[u8], prod: bool) {
         self.write(rel, bytes);
-        if !prod || bytes.len() < 512 || !is_compressible(rel) {
+        if self.check || !prod || bytes.len() < 512 || !is_compressible(rel) {
             return;
         }
         let br = brotli_compress(bytes);
@@ -636,11 +637,11 @@ fn mark_current(nodes: &mut [html::Node], path: &str, in_page: bool) {
     }
 }
 
-fn run(opts: &BuildOptions) -> (Vec<Diagnostic>, BuildReport) {
+fn run(opts: &BuildOptions, check: bool) -> (Vec<Diagnostic>, BuildReport) {
     let mut p = Project::load(&opts.root);
     let mut diags = std::mem::take(&mut p.diags);
     let mut report = BuildReport::default();
-    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new(), compressed: HashMap::new() };
+    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new(), compressed: HashMap::new(), check };
     let mut assets = PublicAssets::new(&opts.root, &p.public_files);
     let a = analyze(&p, &mut assets, &mut w, opts.mode == Mode::Prod, &mut diags);
     let client = emit_client(&p, &a, opts, &mut assets, &mut w, &mut report, &mut diags);
@@ -1208,7 +1209,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     let packages = mods.iter().flat_map(|(path, m)| {
         m.imports.iter().filter(|(imp, _)| pragma_jslint::is_package(&imp.spec)).filter_map(move |(imp, t)| t.clone().map(|t| ((path.clone(), imp.spec.clone()), t)))
     });
-    let prerender = prerender::Prerender::new(&opts.root, &p.framework, mods.iter().map(|(path, m)| (path.clone(), m.src.clone())), packages);
+    let prerender = if w.check { None } else { prerender::Prerender::new(&opts.root, &p.framework, mods.iter().map(|(path, m)| (path.clone(), m.src.clone())), packages) };
     let mut documents = Vec::with_capacity(outs.len());
     let paint_module = p.framework.join("block-css.js");
     for ((o, rc), entry) in outs.iter().zip(&route_css).zip(&mut entries) {
@@ -1315,11 +1316,15 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| is_npm(k)).map(|(k, u)| (u.as_str(), k)).collect();
     let url_paths: HashMap<&str, &PathBuf> = urls.iter().map(|(k, u)| (u.as_str(), k)).collect();
     let compressed = std::mem::take(&mut w.compressed);
+    let check = w.check;
     let mut sizes: HashMap<String, Size> = HashMap::new();
     let mut size_of = |u: &str| -> Size {
         *sizes.entry(u.to_string()).or_insert_with(|| {
             let Some(code) = js.get(u) else { return Size::default() };
             let b = code.as_bytes();
+            if check {
+                return Size { raw: b.len() as u64, gz: 0, br: 0 };
+            }
             let key = format!("{}{u}", layout::CLIENT);
             let (gz, br) = match compressed.get(key.trim_start_matches('/')).copied() {
                 Some((gz, br)) if gz > 0 && br > 0 => (gz, br),
