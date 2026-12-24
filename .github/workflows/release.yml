@@ -82,6 +82,27 @@ jobs:
           path: ${{ matrix.archive }}
           if-no-files-found: error
 
+  test:
+    name: Tests (rust + server)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cli-test
+          workspaces: core/cli -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run quick test suite
+        working-directory: core/cli
+        run: cargo xtask test quick
+
   performance:
     needs: build
     uses: ./.github/workflows/performance.yml
@@ -90,7 +111,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [build, performance]
+    needs: [build, test, performance]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
