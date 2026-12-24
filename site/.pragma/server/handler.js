@@ -391,6 +391,10 @@ async function endpoint(m, event) {
 
 const REL = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
 const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+const AS = /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+const TYPE = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+const CROSSORIGIN = /(?:^|\s)crossorigin(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+)))?(?=[\s/]|$)/i
+const SAFE_MIME = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i
 
 function attrValue(attrs, re) {
   const m = re.exec(attrs)
@@ -402,8 +406,16 @@ export function earlyHints(html) {
   const hints = new Set()
   for (const [, attrs] of html.matchAll(/<link\b([^>]*)>/gi)) {
     const href = attrValue(attrs, HREF)
-    if (!href || /[>\r\n]/.test(href) || attrValue(attrs, REL).toLowerCase() !== 'stylesheet') continue
-    hints.add(`<${href}>; rel=preload; as=style`)
+    if (!href || /[>\r\n]|[^\x00-\xff]/.test(href)) continue
+    const rel = attrValue(attrs, REL).toLowerCase()
+    if (rel === 'stylesheet') {
+      hints.add(`<${href}>; rel=preload; as=style`)
+    } else if (rel === 'preload' && attrValue(attrs, AS).toLowerCase() === 'font') {
+      const type = attrValue(attrs, TYPE)
+      const cors = CROSSORIGIN.exec(attrs)
+      const mode = cors && (cors[1] ?? cors[2] ?? cors[3] ?? '').toLowerCase() === 'use-credentials' ? '=use-credentials' : ''
+      hints.add(`<${href}>; rel=preload; as=font${SAFE_MIME.test(type) ? `; type="${type}"` : ''}${cors ? `; crossorigin${mode}` : ''}`)
+    }
   }
   return hints.size ? [...hints].join(', ') : null
 }
