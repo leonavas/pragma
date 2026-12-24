@@ -1588,18 +1588,24 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         let smods = module_graph(p, &entries, false, sources, deps, &mut BTreeMap::new(), diags);
         let mut wasm: BTreeMap<String, PathBuf> = BTreeMap::new();
         for (path, m) in &smods {
-            let out_rel = deps::asset_path(&rel_str(path));
+            let path_rel = rel_str(path);
+            let out_rel = deps::asset_path(&path_rel);
             let dir = path.parent().unwrap_or(Path::new(""));
             let mut moved: HashMap<&str, String> = HashMap::new();
             for (imp, t) in &m.imports {
-                if let Some(t) = t.as_ref().filter(|t| is_wasm(t)) {
-                    wasm.insert(deps::asset_path(&rel_str(t)), t.clone());
-                } else if t.is_none() && pragma_jslint::is_package(&imp.spec) && let Some(file) = deps.resolve_server_wasm(dir, &imp.spec) {
+                if t.is_none() && pragma_jslint::is_package(&imp.spec) && let Some(file) = deps.resolve_server_wasm(dir, &imp.spec) {
                     let out = deps::asset_path(&rel_str(&file));
                     moved.insert(&imp.spec, relative_spec(&out_rel, &out));
                     wasm.insert(out, file);
-                } else if imp.spec == "pragma/server" && let Some(t) = t {
-                    moved.insert(&imp.spec, relative_spec(&out_rel, &deps::asset_path(&rel_str(t))));
+                } else if let Some(t) = t {
+                    let target_rel = rel_str(t);
+                    let target_out = deps::asset_path(&target_rel);
+                    if imp.spec == "pragma/server" || imp.spec.starts_with('/') || target_out != target_rel || out_rel != path_rel {
+                        moved.insert(&imp.spec, relative_spec(&out_rel, &target_out));
+                    }
+                    if is_wasm(t) {
+                        wasm.insert(target_out, t.clone());
+                    }
                 }
             }
             if moved.is_empty() {

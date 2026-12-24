@@ -2595,3 +2595,23 @@ fn page_stale_and_update_are_paths() {
     expect(&d, "html/invalid-path", PAGE, 3);
     assert!(found[0].message.contains("page.stale and page.update"), "{}", found[0].message);
 }
+
+#[test]
+fn server_relative_pragma_import_is_rewritten_to_core() {
+    let t = app_with(&[
+        ("routes/meta.server.js", Some("import { MANIFEST } from '../.pragma/contract.js'\nimport { LABEL } from '/.pragma/label.js'\n\nexport function GET() {\n  return new Response(MANIFEST + LABEL)\n}\n")),
+    ]);
+    let root = t.0.join("app");
+    fs::rename(root.join("core"), root.join(".pragma")).unwrap();
+    fs::write(root.join(".pragma/contract.js"), "export const MANIFEST = '/_pragma/manifest.json'\n").unwrap();
+    fs::write(root.join(".pragma/label.js"), "export const LABEL = 'x'\n").unwrap();
+    let diags = check(&root);
+    assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:#?}");
+    let out = t.0.join("dist");
+    build(&BuildOptions { root, out_dir: out.clone(), mode: Mode::Prod }).unwrap();
+    let emitted = fs::read_to_string(out.join("server/routes/meta.server.js")).unwrap();
+    assert!(emitted.contains("'../core/contract.js'"), "{emitted}");
+    assert!(emitted.contains("'../core/label.js'"), "{emitted}");
+    assert!(!emitted.contains(".pragma"), "{emitted}");
+    assert!(out.join("server/core/contract.js").is_file());
+}
