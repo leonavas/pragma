@@ -161,6 +161,7 @@ struct Writer {
     root: PathBuf,
     written: HashSet<PathBuf>,
     failed: Vec<Diagnostic>,
+    compressed: HashMap<String, (u64, u64)>,
 }
 
 impl Writer {
@@ -182,10 +183,16 @@ impl Writer {
         if !prod || bytes.len() < 512 || !is_compressible(rel) {
             return;
         }
-        if let Some(br) = brotli_compress(bytes) && br.len() < bytes.len() {
+        let br = brotli_compress(bytes);
+        let gz = gzip_compress(bytes);
+        self.compressed.insert(
+            rel.trim_start_matches('/').to_string(),
+            (gz.as_ref().map_or(0, |v| v.len() as u64), br.as_ref().map_or(0, |v| v.len() as u64)),
+        );
+        if let Some(br) = br && br.len() < bytes.len() {
             self.write(&format!("{rel}.br"), &br);
         }
-        if let Some(gz) = gzip_compress(bytes) && gz.len() < bytes.len() {
+        if let Some(gz) = gz && gz.len() < bytes.len() {
             self.write(&format!("{rel}.gz"), &gz);
         }
     }
@@ -633,7 +640,7 @@ fn run(opts: &BuildOptions) -> (Vec<Diagnostic>, BuildReport) {
     let mut p = Project::load(&opts.root);
     let mut diags = std::mem::take(&mut p.diags);
     let mut report = BuildReport::default();
-    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new() };
+    let mut w = Writer { root: opts.out_dir.clone(), written: HashSet::new(), failed: Vec::new(), compressed: HashMap::new() };
     let mut assets = PublicAssets::new(&opts.root, &p.public_files);
     let a = analyze(&p, &mut assets, &mut w, opts.mode == Mode::Prod, &mut diags);
     let client = emit_client(&p, &a, opts, &mut assets, &mut w, &mut report, &mut diags);
@@ -1288,12 +1295,18 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
     }
     let npm_paths: HashMap<&str, &PathBuf> = urls.iter().filter(|(k, _)| is_npm(k)).map(|(k, u)| (u.as_str(), k)).collect();
     let url_paths: HashMap<&str, &PathBuf> = urls.iter().map(|(k, u)| (u.as_str(), k)).collect();
+    let compressed = std::mem::take(&mut w.compressed);
     let mut sizes: HashMap<String, Size> = HashMap::new();
     let mut size_of = |u: &str| -> Size {
         *sizes.entry(u.to_string()).or_insert_with(|| {
             let Some(code) = js.get(u) else { return Size::default() };
             let b = code.as_bytes();
-            Size { raw: b.len() as u64, gz: gzip_len(b), br: brotli_compress(b).map_or(0, |c| c.len() as u64) }
+            let key = format!("{}{u}", layout::CLIENT);
+            let (gz, br) = match compressed.get(key.trim_start_matches('/')).copied() {
+                Some((gz, br)) if gz > 0 && br > 0 => (gz, br),
+                _ => (gzip_len(b), brotli_compress(b).map_or(0, |c| c.len() as u64)),
+            };
+            Size { raw: b.len() as u64, gz, br }
         })
     };
 
