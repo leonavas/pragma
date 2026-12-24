@@ -59,8 +59,13 @@ Pending:
 - Site copy still describes the old model in `site/routes/guide.html` (Performance list, head order
   with route JSON and boot module). The build tables and sizes on the site and the OG image are
   measured with v0.4.6 (starter `/` 6.7 kB gzip).
-- CLI help says "HTML, CSS and JS without a framework" (`pragma-cli/src/lib.rs`, and the copy in
-  `site/routes/guide.html`): align with "a small, opinionated framework".
+- Cloudflare Worker exports (`scheduled`, `queue`, `email`, `tail`, Durable Object and
+  `WorkerEntrypoint` classes): there is no way to add them to `dist/server/worker.js` today. The
+  first try (PR #1, `routes/_worker.server.js`) was left out: it took a valid private helper name,
+  re-exported every name with no check (a typo such as `cron` passes `check` and never runs), lost
+  classes behind `export *`, and does not run in `pragma dev`. Write the DECISIONS entry first:
+  a file outside `routes/`, a closed list of handlers (error on unknown names), named exports only
+  for classes, an error on `export *`, and a warning that `pragma dev` does not run them.
 
 ## First paint equals final state (v3chat feedback, 2026-11-23, not released)
 
