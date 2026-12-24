@@ -85,6 +85,27 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  test:
+    name: Tests (rust + server)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cli-test
+          workspaces: core/cli -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run quick test suite
+        working-directory: core/cli
+        run: cargo xtask test quick
+
   performance:
     needs: cli
     if: needs.cli.outputs.performance == 'true'
@@ -92,7 +113,7 @@ jobs:
 
   site:
     name: Site (check, build, deploy)
-    needs: cli
+    needs: [cli, test]
     runs-on: ubuntu-24.04
     concurrency:
       group: site-${{ github.ref }}
