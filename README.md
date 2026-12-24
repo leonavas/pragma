@@ -134,13 +134,24 @@ pragma check --strict
 
 ## CI and releases
 
-- `.github/workflows/build.yml` runs on each push to `main` and on each pull request. It builds the
-  CLI, then checks and builds the site with that binary. On a push to `main` it also deploys
-  `site/dist` to Cloudflare Workers with `wrangler` (repository secrets `CLOUDFLARE_API_TOKEN` and
-  `CLOUDFLARE_ACCOUNT_ID`).
-- `.github/workflows/release.yml` builds the binaries for Linux, macOS and Windows and publishes them
-  to GitHub Releases with `SHA256SUMS.txt`. It runs when you push a tag `vX.Y.Z`. You can also run it
-  by hand with `release: true`: the tag is then `v<version>` from `core/cli/Cargo.toml`.
+Work on `dev`; merge `dev` into `main` to release.
+
+- **`dev` (fast, Linux x64 only):** `.github/workflows/dev.yml` runs on each push to `dev` that
+  changes `core/`. It builds the CLI with the `fast` profile (no LTO, no tests) as
+  `X.Y.Z-dev.<run>` and publishes it to the rolling prerelease `dev`. Install it with
+  `pragma self-update dev` (or `PRAGMA_VERSION=dev` for `install.sh`). `pragma self-update` without
+  a version stays on the latest stable release.
+- **`main` (stable):** `.github/workflows/release.yml` runs on each push to `main`:
+  - Version: `core/cli/Cargo.toml` as is when it has no tag yet (to choose a minor, run
+    `cargo xtask release X.Y.0` on `dev` without `--tag`), else the next patch.
+  - It runs the tests, builds Linux, macOS and Windows, then commits `Release vX.Y.Z` (version bump
+    and `.pragma/` sync), tags it, and publishes the GitHub Release with `SHA256SUMS.txt`. It moves
+    `dev` to that commit when `dev` has no newer commits.
+  - Then it runs `build.yml` on `main`, which checks the site and deploys it to Cloudflare Workers
+    (repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`).
+  - A push with no changes in `core/` or `install.sh` since the last tag only deploys the site.
+  - A commit pushed with its own `vX.Y.Z` tag (`cargo xtask release X.Y.Z --tag`) is released as it is.
+- **Pull requests:** `build.yml` builds the CLI, runs the tests, and checks and builds the site.
 - `install.sh` and `pragma self-update` download only from GitHub Releases.
 - No npm package. pragma is not published to npm, now or later: GitHub Releases is the only
   distribution channel. Do not add npm packaging or a publish job.
