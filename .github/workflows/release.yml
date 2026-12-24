@@ -2,19 +2,15 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "core/**"
+      - "site/**"
+      - "install.sh"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/performance.yml"
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version override (without v prefix, defaults to core/cli/Cargo.toml)"
-        required: false
-        type: string
-      release:
-        description: "Create or update the GitHub Release v<version> from this run"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -23,9 +19,52 @@ env:
   # core/cli/.cargo/config.toml points target-dir at the dev machine's /work.
   CARGO_TARGET_DIR: ${{ github.workspace }}/core/cli/target
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    name: Version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      tagged: ${{ steps.v.outputs.tagged }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Next version: Cargo.toml as is when it has no tag yet (bumped by hand on dev),
+      # else the next patch. A commit that already carries its v<version> tag is released as is.
+      - id: v
+        run: |
+          cur="$(sed -n 's/^version = "\(.*\)"/\1/p' core/cli/Cargo.toml | head -n 1)"
+          tagged=false
+          release=true
+          if git tag --points-at HEAD | grep -qx "v$cur"; then
+            ver="$cur"
+            tagged=true
+          elif git rev-parse -q --verify "refs/tags/v$cur" > /dev/null; then
+            if git diff --quiet "v$cur" HEAD -- core install.sh; then
+              release=false
+            fi
+            IFS=. read -r major minor patch <<< "$cur"
+            ver="$major.$minor.$((patch + 1))"
+          else
+            ver="$cur"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
+          echo "version $ver, release $release, tagged $tagged"
+
   build:
     name: Build (${{ matrix.target }})
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -62,8 +101,14 @@ jobs:
         with:
           workspaces: core/cli -> target
 
+      - name: Set the version
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: perl -0pi -e 's/^version = ".*?"/version = "$ENV{VERSION}"/m' core/cli/Cargo.toml
+
       - name: Build pragma release binary
-        run: cargo build --release --locked --manifest-path core/cli/Cargo.toml -p pragma-cli --target ${{ matrix.target }}
+        run: cargo build --release --manifest-path core/cli/Cargo.toml -p pragma-cli --target ${{ matrix.target }}
 
       - name: Package Unix archive
         if: runner.os != 'Windows'
@@ -84,6 +129,8 @@ jobs:
 
   test:
     name: Tests (rust + server)
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +150,57 @@ jobs:
         working-directory: core/cli
         run: cargo xtask test quick
 
+  commit:
+    name: Release commit and tag
+    needs: [version, build, test]
+    if: needs.version.outputs.tagged != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/bin
+
+      - name: Bump the version and sync .pragma
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tar -xzf "$RUNNER_TEMP/bin/pragma-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/bin"
+          pragma="$RUNNER_TEMP/bin/pragma"
+          "$pragma" -V
+          perl -0pi -e 's/^version = ".*?"/version = "$ENV{VERSION}"/m' core/cli/Cargo.toml
+          cargo update --workspace --manifest-path core/cli/Cargo.toml
+          (cd site && "$pragma" upgrade)
+          (cd core/example && "$pragma" upgrade)
+          node site/utils/agent-docs/generate.server.js
+
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add core site
+          git diff --cached --quiet || git commit -m "Release v$VERSION"
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git push origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          git fetch origin dev || exit 0
+          if git merge-base --is-ancestor origin/dev HEAD; then
+            git push origin HEAD:refs/heads/dev
+          fi
+
   performance:
     needs: build
     uses: ./.github/workflows/performance.yml
@@ -111,7 +209,8 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [build, test, performance]
+    needs: [version, build, test, performance, commit]
+    if: always() && needs.build.result == 'success' && needs.test.result == 'success' && needs.performance.result == 'success' && (needs.commit.result == 'success' || needs.commit.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -136,29 +235,23 @@ jobs:
             release-assets/pragma-*
             release-assets/SHA256SUMS.txt
 
-      - name: Read the version
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release == true
-        uses: actions/checkout@v4
-        with:
-          path: source
-          sparse-checkout: core/cli/Cargo.toml
-          sparse-checkout-cone-mode: false
-
-      - name: Create or update GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release == true
+      - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            tag="${GITHUB_REF_NAME}"
-          else
-            version="${INPUT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' source/core/cli/Cargo.toml | head -n 1)}"
-            tag="v${version}"
-          fi
-          if gh release view "${tag}" > /dev/null 2>&1; then
-            gh release upload "${tag}" release-assets/* --clobber
-          else
-            gh release create "${tag}" release-assets/* --generate-notes --title "${tag}" --target "${GITHUB_SHA}"
-          fi
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release create "v$VERSION" release-assets/* --generate-notes --title "v$VERSION" --verify-tag
+
+  site:
+    name: Deploy the site
+    needs: [version, commit, release]
+    if: always() && needs.version.result == 'success' && (needs.version.outputs.release != 'true' || needs.release.result == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Run the Build workflow on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run build.yml --ref main

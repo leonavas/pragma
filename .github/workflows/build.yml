@@ -1,14 +1,7 @@
 name: Build
 
+# Pushes to main go through release.yml, which runs this workflow on main when it is done.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "core/**"
-      - "site/**"
-      - ".github/workflows/build.yml"
-      - ".github/workflows/performance.yml"
   pull_request:
     paths:
       - "core/**"
@@ -159,7 +152,7 @@ jobs:
           retention-days: 14
 
       - name: Deploy to Cloudflare Workers
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         working-directory: site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
