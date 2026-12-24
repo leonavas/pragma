@@ -26,7 +26,7 @@ usage:
   pragma serve [--port 3000] [--host 127.0.0.1] serve dist/ as in production
   pragma upgrade                                update .pragma/ (runtime, docs, base.css) to this version
                                                 and link the pragma skill (.claude/skills, .agents/skills)
-  pragma self-update [version]                  update the pragma CLI binary from GitHub Releases
+  pragma self-update [version|dev]              update the pragma CLI binary from GitHub Releases (dev: latest dev branch build)
 
 options:
   -h, --help          show this help
@@ -289,7 +289,7 @@ fn cmd_self_update(args: &[String]) -> Result<i32, String> {
     let requested = match args.positional.as_slice() {
         [] => None,
         [v] => Some(v.as_str()),
-        _ => return Err("usage: pragma self-update [version]".into()),
+        _ => return Err("usage: pragma self-update [version|dev]".into()),
     };
     self_update::run(requested)?;
     Ok(0)

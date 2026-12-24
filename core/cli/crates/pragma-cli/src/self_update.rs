@@ -6,6 +6,8 @@ use std::process::Command;
 const DEFAULT_REPO: &str = "leonavas/pragma";
 const ARCHIVE_EXT: &str = if cfg!(windows) { "zip" } else { "tar.gz" };
 
+const DEV_TAG: &str = "dev";
+
 pub fn run(requested: Option<&str>) -> Result<(), String> {
     let current = env!("CARGO_PKG_VERSION");
     let repo = env::var("PRAGMA_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_owned());
@@ -52,6 +54,9 @@ fn target_triple() -> Result<&'static str, String> {
 
 fn normalize_tag(input: &str) -> Result<String, String> {
     let clean = input.trim();
+    if clean == DEV_TAG {
+        return Ok(DEV_TAG.to_owned());
+    }
     let ver = clean.strip_prefix('v').unwrap_or(clean);
     let valid = !ver.is_empty() && ver.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
     if !valid {
@@ -242,6 +247,7 @@ mod tests {
     #[test]
     fn normalizes_version_tags() {
         assert_eq!(normalize_tag("0.2.0").unwrap(), "v0.2.0");
+        assert_eq!(normalize_tag("dev").unwrap(), "dev");
         assert_eq!(normalize_tag("v0.2.0-rc.1").unwrap(), "v0.2.0-rc.1");
         assert!(normalize_tag("bad/version").is_err());
         assert!(normalize_tag("").is_err());
