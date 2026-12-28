@@ -6,6 +6,7 @@ mod report;
 pub mod self_update;
 pub mod server;
 pub mod skill;
+mod test;
 pub mod upgrade;
 
 use report::{print_diagnostics, print_summary};
@@ -23,6 +24,7 @@ usage:
   pragma build [--allow-outdated-core]          build dist/ for production (stops if .pragma/ is outdated)
                [--explain [route]] [--json]     (--explain: what pulled each JS module; --json: machine-readable output)
   pragma check [--strict] [--json]              check HTML, CSS and JS (--strict: warnings become errors; --json: JSON output)
+  pragma test [filter] [--json]                 build the app and run tests/**/*.test.js (load, actions, endpoints)
   pragma serve [--port 3000] [--host 127.0.0.1] serve dist/ as in production
   pragma upgrade                                update .pragma/ (runtime, docs, base.css) to this version
                                                 and link the pragma skill (.claude/skills, .agents/skills)
@@ -48,6 +50,7 @@ pub fn run(args: Vec<String>) -> i32 {
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
         "serve" => cmd_serve(rest),
+        "test" => cmd_test(rest),
         "upgrade" => cmd_upgrade(rest),
         "self-update" => cmd_self_update(rest),
         other => Err(format!("unknown command '{other}'; see `pragma --help`")),
@@ -250,6 +253,30 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
         println!("no problems found");
     }
     Ok(status)
+}
+
+fn cmd_test(args: &[String]) -> Result<i32, String> {
+    let args = parse(args, &[], &["json"])?;
+    let json = args.flag("json");
+    let root = app_root()?;
+    install_skill(&root);
+    if let Some(warning) = upgrade::outdated(&root) {
+        return Err(warning.message);
+    }
+    let files = test::files(&root, &args.positional);
+    if files.is_empty() {
+        return Err(if args.positional.is_empty() { "no tests: write tests/<name>.test.js (.pragma/docs/testing.md)".into() } else { format!("no file in tests/ matches '{}'", args.positional.join(" ")) });
+    }
+    let opts = pragma_compiler::BuildOptions { root: root.clone(), out_dir: root.join(layout::TEST_OUT), mode: pragma_compiler::Mode::Dev };
+    if let Err(diagnostics) = pragma_compiler::build(&opts) {
+        if json {
+            println!("{}", report::build_error_json(&root, &diagnostics, None));
+        } else {
+            print_diagnostics(&root, &diagnostics);
+        }
+        return Ok(1);
+    }
+    test::run(&root, &files, json)
 }
 
 fn cmd_upgrade(args: &[String]) -> Result<i32, String> {

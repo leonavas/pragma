@@ -85,7 +85,7 @@ function acceptsEncoding(header, encoding) {
   return false
 }
 
-function createStatic(root) {
+export function createStatic(root) {
   const dir = resolve(toPath(root))
 
   const inside = (rel) => {
