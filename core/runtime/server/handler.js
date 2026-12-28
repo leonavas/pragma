@@ -91,9 +91,37 @@ function later(promise, ctx) {
   else return promise
 }
 
+const background = (log, env, ctx) => (promise) => {
+  const tracked = Promise.resolve(promise)
+    .catch((err) => log.error('waitUntil failed', err))
+    .then(() => flush(log.records.splice(0), env))
+  if (ctx?.waitUntil) ctx.waitUntil(tracked)
+}
+
+const EVENTS = {
+  scheduled: (controller) => ({ controller, cron: controller.cron, time: new Date(controller.scheduledTime) }),
+  email: (message) => ({ message }),
+  queue: (batch) => ({ batch }),
+}
+
+async function runEvent(name, run, source, env, ctx, service) {
+  const start = performance.now()
+  const log = createLogger({ resource: resourceFrom(env, service), traceId: newTraceId(), spanId: newSpanId(), min: minSeverity(env) })
+  const attrs = () => ({ 'faas.trigger': name, 'faas.invocation_duration': (performance.now() - start) / 1000 })
+  try {
+    await run({ ...EVENTS[name](source), env, log, ...createPlatform(env), waitUntil: background(log, env, ctx) })
+    log.info(name, attrs())
+  } catch (err) {
+    log.error(`${name} failed: ${messageOf(err)}`, err)
+    throw err
+  } finally {
+    await later(flush(log.records.splice(0), env), ctx)
+  }
+}
+
 const splice = (html, open, end, body) => html.slice(0, open.index + open[0].length) + body + html.slice(end)
 
-export function createHandler({ routes, middleware, service, layout, error: errorRoute, build = '', files = [] }) {
+export function createHandler({ routes, middleware, service, layout, error: errorRoute, events = {}, build = '', files = [] }) {
   const table = sortRoutes(routes)
   const publicFiles = new Set(files)
   const markdownFiles = new Map()
@@ -169,6 +197,7 @@ export function createHandler({ routes, middleware, service, layout, error: erro
   const isStatic = (path) => path.startsWith(ASSETS) || path.startsWith(PRAGMA) || path.startsWith(WELL_KNOWN) || publicFiles.has(decodePath(path))
 
   return {
+    ...Object.fromEntries(Object.entries(events).map(([name, run]) => [name, (source, env = {}, ctx) => runEvent(name, run, source, env, ctx, service)])),
     async fetch(request, env = {}, ctx) {
       const url = new URL(request.url)
       const path = url.pathname
@@ -219,12 +248,7 @@ export function createHandler({ routes, middleware, service, layout, error: erro
             headers.set(name, String(value))
           }
         },
-        waitUntil(promise) {
-          const tracked = Promise.resolve(promise)
-            .catch((err) => log.error('waitUntil failed', err))
-            .then(() => flush(log.records.splice(0), env))
-          if (ctx?.waitUntil) ctx.waitUntil(tracked)
-        },
+        waitUntil: background(log, env, ctx),
       }
 
       async function serveFile() {

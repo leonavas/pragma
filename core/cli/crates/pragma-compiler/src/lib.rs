@@ -451,6 +451,8 @@ fn module_graph(
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
+const WORKER_EVENTS: [&str; 3] = ["scheduled", "email", "queue"];
+
 fn check_endpoints(p: &Project, sources: &HashMap<PathBuf, String>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for e in &p.endpoints {
@@ -470,6 +472,23 @@ fn check_endpoints(p: &Project, sources: &HashMap<PathBuf, String>) -> Vec<Diagn
         if let Some(i) = src.find("Response.json(") {
             let (line, col) = html::line_col(src, i);
             out.push(Diagnostic::warning(&e.file, line, col, "app/endpoint-json", "endpoint answers JSON: page data comes from load and writes from actions (.pragma/docs/data.md); keep endpoints for files, streams, webhooks and WebSockets"));
+        }
+    }
+    if let Some(f) = &p.worker
+        && let Some(src) = sources.get(f)
+    {
+        let names = pragma_jslint::exported_names(src);
+        for name in &names {
+            let message = match name.as_str() {
+                n if WORKER_EVENTS.contains(&n) => continue,
+                "fetch" | "default" => format!("`{name}` cannot be here: requests go through pages, endpoints and routes/_middleware.server.js"),
+                n if n.starts_with(|c: char| c.is_ascii_uppercase()) => continue,
+                n => format!("`{n}` is not a Worker event: export scheduled, email, queue, or a class (Durable Object, WorkerEntrypoint, Workflow); move the rest to a helper"),
+            };
+            out.push(Diagnostic::error(f, 1, 1, "app/worker", message));
+        }
+        if names.is_empty() {
+            out.push(Diagnostic::error(f, 1, 1, "app/worker", "export scheduled, email, queue, or a class by name; `export *` is not read"));
         }
     }
     if let Some(l) = &p.layout_server
@@ -1603,7 +1622,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
     }
     let has_public_md = p.public_files.iter().any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")));
     diags.extend(check_endpoints(p, sources));
-    report.has_server = !server_routes.is_empty() || !p.endpoints.is_empty() || p.middleware.is_some() || p.layout_server.is_some();
+    report.has_server = !server_routes.is_empty() || !p.endpoints.is_empty() || p.middleware.is_some() || p.layout_server.is_some() || p.worker.is_some();
     let emit_worker = report.has_server || has_public_md;
     let error_route = error_route.filter(|_| report.has_server);
     let handler = p.framework.join("server/handler.js");
@@ -1624,6 +1643,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         entries.extend(p.endpoints.iter().map(|e| e.file.clone()));
         entries.extend(p.middleware.clone());
         entries.extend(p.layout_server.clone());
+        entries.extend(p.worker.clone());
         entries.extend(script_ids.keys().cloned());
         entries.retain(|e| opts.root.join(e).is_file() || sources.contains_key(e));
         let smods = module_graph(p, &entries, false, sources, deps, &mut BTreeMap::new(), diags);
@@ -1689,6 +1709,17 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         if let Some(l) = &p.layout_server {
             worker.push_str(&format!("import * as layout from {}\n", import_spec(l)));
         }
+        let mut events = Vec::new();
+        if let Some(f) = &p.worker {
+            let (found, classes): (Vec<String>, Vec<String>) = sources.get(f).map(|src| pragma_jslint::exported_names(src)).unwrap_or_default().into_iter().partition(|n| WORKER_EVENTS.contains(&n.as_str()));
+            events = found;
+            if !events.is_empty() {
+                worker.push_str(&format!("import {{ {} }} from {}\n", events.join(", "), import_spec(f)));
+            }
+            if !classes.is_empty() {
+                worker.push_str(&format!("export {{ {} }} from {}\n", classes.join(", "), import_spec(f)));
+            }
+        }
         worker.push_str("\nexport default createHandler({\n");
         worker.push_str(&format!("  service: {},\n", json!(p.config.name)));
         if !client.build.is_empty() {
@@ -1699,6 +1730,9 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         }
         if p.layout_server.is_some() {
             worker.push_str("  layout,\n");
+        }
+        if !events.is_empty() {
+            worker.push_str(&format!("  events: {{ {} }},\n", events.join(", ")));
         }
         if !public_urls.is_empty() {
             worker.push_str(&format!("  files: {},\n", json!(public_urls)));
