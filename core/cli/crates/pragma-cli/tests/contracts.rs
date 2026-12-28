@@ -92,11 +92,13 @@ fn the_theme_key_is_the_same_everywhere() {
 fn release_targets_agree() {
     let targets = set(TARGETS.iter().map(|t| t.2));
     let workflow = read(".github/workflows/release.yml");
-    let built = workflow.lines().filter_map(|l| l.trim().strip_prefix("- target: ")).map(str::trim);
+    let macos = between(&workflow, "target: [", "]").split(',');
+    let built = workflow.lines().filter_map(|l| l.trim().strip_prefix("- target: ")).chain(macos).map(str::trim);
     assert_eq!(set(built), targets, "release.yml matrix");
     for (os, _, target) in TARGETS {
         let ext = if *os == "windows" { "zip" } else { "tar.gz" };
-        assert!(workflow.contains(&format!("archive: pragma-{target}.{ext}")), "release.yml archive of {target}");
+        let archive = if *os == "macos" { "path: pragma-${{ matrix.target }}.tar.gz".into() } else { format!("archive: pragma-{target}.{ext}") };
+        assert!(workflow.contains(&archive), "release.yml archive of {target}");
     }
     let install = read("install.sh");
     let installed = install.lines().filter_map(|l| l.split("TARGET=\"").nth(1)).map(|rest| rest.split('"').next().unwrap());
