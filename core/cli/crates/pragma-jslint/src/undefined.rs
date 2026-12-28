@@ -1,7 +1,7 @@
 use crate::Finding;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{NodeId, Semantic, SemanticBuilder};
 use oxc_span::GetSpan;
 
 pub const RULE_UNDEFINED: &str = "js/undefined-name";
@@ -29,19 +29,48 @@ const SERVER: &[&str] = &[
 ];
 
 const BROWSER: &[&str] = &[
-    "Audio", "BroadcastChannel", "CSS", "ClipboardItem", "DOMParser", "DocumentFragment", "Element", "EventSource", "Image",
-    "IntersectionObserver", "MutationObserver", "Node", "NodeFilter", "Notification", "Option", "PerformanceObserver", "Range",
-    "ResizeObserver", "Selection", "ShadowRoot", "Worker", "XMLHttpRequest", "alert", "cancelAnimationFrame", "cancelIdleCallback",
-    "confirm", "customElements", "devicePixelRatio", "document", "getComputedStyle", "getSelection", "history", "indexedDB", "innerHeight",
-    "innerWidth", "isSecureContext", "localStorage", "location", "matchMedia", "open", "origin", "print", "prompt",
-    "removeEventListener", "requestAnimationFrame", "requestIdleCallback", "screen", "scroll", "scrollBy", "scrollTo", "scrollX", "scrollY", "sessionStorage",
-    "visualViewport", "window",
+    "alert", "cancelAnimationFrame", "cancelIdleCallback", "confirm", "cookieStore", "createImageBitmap", "crossOriginIsolated",
+    "customElements", "devicePixelRatio", "document", "getComputedStyle", "getSelection", "history", "indexedDB", "innerHeight",
+    "innerWidth", "isSecureContext", "launchQueue", "localStorage", "location", "matchMedia", "moveBy", "moveTo", "navigation", "open",
+    "opener", "origin", "outerHeight", "outerWidth", "pageXOffset", "pageYOffset", "postMessage", "print", "prompt", "removeEventListener",
+    "requestAnimationFrame", "requestIdleCallback", "resizeBy", "resizeTo", "screen", "screenLeft", "screenTop", "screenX", "screenY",
+    "scroll", "scrollBy", "scrollTo", "scrollX", "scrollY", "sessionStorage", "showDirectoryPicker", "showOpenFilePicker",
+    "showSaveFilePicker", "speechSynthesis", "trustedTypes", "visualViewport", "window",
 ];
 
-fn known(name: &str, server: bool) -> bool {
-    LANGUAGE.contains(&name)
-        || SERVER.contains(&name)
-        || (!server && (BROWSER.contains(&name) || name.ends_with("Event") || name.ends_with("Element") || name.starts_with("HTML") || name.starts_with("SVG")))
+const BROWSER_TYPES: &str = include_str!("browser_globals.txt");
+
+const IN_PAGE: &[&str] = &["evaluate", "evaluateHandle", "evaluateOnNewDocument", "waitForFunction", "$eval", "$$eval"];
+
+fn in_browser(name: &str) -> bool {
+    BROWSER.contains(&name)
+        || name.ends_with("Event")
+        || name.ends_with("Element")
+        || name.starts_with("HTML")
+        || name.starts_with("SVG")
+        || BROWSER_TYPES.lines().any(|line| line == name)
+}
+
+fn passed_to_page(semantic: &Semantic, node: NodeId) -> bool {
+    matches!(semantic.nodes().parent_kind(node), AstKind::CallExpression(call)
+        if call.callee.is_member_expression() && call.callee_name().is_some_and(|name| IN_PAGE.contains(&name)))
+}
+
+fn runs_in_page(semantic: &Semantic, node: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    nodes.ancestor_ids(node).any(|id| {
+        let name = match nodes.kind(id) {
+            AstKind::Function(function) => function.id.as_ref(),
+            AstKind::ArrowFunctionExpression(_) => None,
+            _ => return false,
+        };
+        let name = name.or_else(|| match nodes.parent_kind(id) {
+            AstKind::VariableDeclarator(declarator) => declarator.id.get_binding_identifier(),
+            _ => None,
+        });
+        passed_to_page(semantic, id)
+            || name.is_some_and(|name| semantic.symbol_references(name.symbol_id()).any(|reference| passed_to_page(semantic, reference.node_id())))
+    })
 }
 
 fn hint(name: &str) -> &'static str {
@@ -59,7 +88,8 @@ pub fn check(program: &Program, server: bool, found: &mut Vec<Finding>) {
     let nodes = semantic.nodes();
     for (name, references) in scoping.root_unresolved_references() {
         let name = name.as_str();
-        if known(name, server) {
+        let browser = in_browser(name);
+        if LANGUAGE.contains(&name) || SERVER.contains(&name) || (browser && !server) {
             continue;
         }
         for &id in references {
@@ -67,6 +97,9 @@ pub fn check(program: &Program, server: bool, found: &mut Vec<Finding>) {
             if let AstKind::UnaryExpression(unary) = nodes.parent_kind(node)
                 && unary.operator.is_typeof()
             {
+                continue;
+            }
+            if browser && runs_in_page(&semantic, node) {
                 continue;
             }
             let start = nodes.kind(node).span().start;

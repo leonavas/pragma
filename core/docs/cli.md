@@ -34,7 +34,7 @@ Fix the root cause; do not work around a rule.
 | `js/console` | Use `log.*` (`logs.md`). |
 | `js/jsdoc-types` | Remove TypeScript and JSDoc types. |
 | `js/import` | Import only project files, `.pragma/`, and `package.json` dependencies (`packages.md`). Pass a quoted specifier to `import()` (`import('./chart.js')`), never a variable or `${}`. |
-| `js/undefined-name` | In `.server.js` and `utils/`, a name that is not declared, imported or a runtime global (ES, Web, Workers: `fetch`, `Response`, `crypto`, `setTimeout`…). Import or declare it. Read secrets from `env` in the server context, not `process.env`. `typeof x` checks are allowed. |
+| `js/undefined-name` | In `.server.js` and `utils/`, a name that is not declared, imported or a runtime global (ES, Web, Workers: `fetch`, `Response`, `crypto`, `setTimeout`…). Import or declare it. Read secrets from `env` in the server context, not `process.env`. `typeof x` checks are allowed. A function given to `page.evaluate()` (Puppeteer) can use browser globals. |
 | `js/comment`, `html/comment`, `css/comment` | Delete the comment. Use clear names. |
 | `css/vendor-prefix` | Write the standard property (`backdrop-filter`, not `-webkit-backdrop-filter`). The build adds the prefixes the supported browsers need. |
 | `css/font-display` (warning) | Add `font-display: swap` (or `optional`) to every `@font-face` (`performance.md`). |
