@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub const ERROR_PAGE: &str = "_error";
+const SPECIAL_PAGES: [&str; 2] = ["_404", ERROR_PAGE];
+
 #[derive(Debug, Default)]
 pub struct Config {
     pub name: String,
@@ -51,6 +54,7 @@ pub struct Project {
     pub layout: u32,
     pub nested_layouts: HashMap<PathBuf, u32>,
     pub not_found: Option<Page>,
+    pub error_page: Option<Page>,
     pub pages: Vec<Page>,
     pub endpoints: Vec<Endpoint>,
     pub middleware: Option<PathBuf>,
@@ -207,6 +211,7 @@ impl Project {
             layout: 0,
             nested_layouts: HashMap::new(),
             not_found: None,
+            error_page: None,
             pages: Vec::new(),
             endpoints: Vec::new(),
             middleware: None,
@@ -381,16 +386,18 @@ impl Project {
                 layout = Some(self.add_html(f.clone()));
                 continue;
             }
-            if s == "routes/_404.html" {
+            if let Some(name) = SPECIAL_PAGES.into_iter().find(|name| s == format!("routes/{name}.html")) {
                 let id = self.add_html(f.clone());
-                let (module, css) = self.extract(id, PathBuf::from("routes/_404.js"), PathBuf::from("routes/_404.css"), all);
-                if all.contains(&PathBuf::from("routes/_404.server.js")) {
-                    self.err("routes/_404.server.js", 1, 1, "app/structure", "_404 cannot have a loader in v0");
+                let own = |ext: &str| PathBuf::from(format!("routes/{name}.{ext}"));
+                let (module, css) = self.extract(id, own("js"), own("css"), all);
+                if all.contains(&own("server.js")) {
+                    self.err(own("server.js"), 1, 1, "app/structure", format!("{name} cannot have a loader in v0"));
                 }
-                self.not_found = Some(Page { html: id, pattern: "*".into(), out_name: "_404".into(), dir: "routes".into(), module, css, server: None });
+                let page = Page { html: id, pattern: "*".into(), out_name: name.into(), dir: "routes".into(), module, css, server: None };
+                *(if name == ERROR_PAGE { &mut self.error_page } else { &mut self.not_found }) = Some(page);
                 continue;
             }
-            if s == "routes/_404.js" || s == "routes/_404.server.js" {
+            if SPECIAL_PAGES.iter().any(|name| s == format!("routes/{name}.js") || s == format!("routes/{name}.server.js")) {
                 continue;
             }
             if in_private(f) {
@@ -413,7 +420,7 @@ impl Project {
                 } else if file_name == "_layout.js" {
                     self.err(f, 1, 1, "app/structure", "the layout cannot have a module; use a component with <script> for behavior");
                 } else if file_name.starts_with('_') && file_name.ends_with(".html") {
-                    self.err(f, 1, 1, "app/structure", "only _layout.html and routes/_404.html are special in routes/");
+                    self.err(f, 1, 1, "app/structure", "only _layout.html, routes/_404.html and routes/_error.html are special in routes/");
                 }
                 continue;
             }
@@ -535,7 +542,7 @@ impl Project {
     }
 
     pub fn all_pages(&self) -> impl Iterator<Item = &Page> {
-        self.pages.iter().chain(&self.not_found)
+        self.pages.iter().chain(&self.not_found).chain(&self.error_page)
     }
 
     pub fn all_components(&self) -> impl Iterator<Item = &Component> {

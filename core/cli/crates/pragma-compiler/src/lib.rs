@@ -590,7 +590,7 @@ struct PageOut<'a> {
     url_text: bool,
     stores: BTreeSet<String>,
     page_classes: BTreeSet<String>,
-    is_404: bool,
+    special: bool,
     overlays: bool,
     bodies: Vec<html::Element>,
     scan: kernel::Scan,
@@ -854,13 +854,13 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
 
     let mut outs: Vec<PageOut> = Vec::new();
     let mut shared_classes: BTreeSet<String> = BTreeSet::new();
-    let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().map(|pg| (pg, true))).collect();
+    let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().chain(&p.error_page).map(|pg| (pg, true))).collect();
     let mut missing_actions = actions::Missing::default();
     let mut manifests = pwa::Manifests::default();
-    for (page, is_404) in all_pages {
+    for (page, special) in all_pages {
         let (mut exp, d) = expand::Expander::new(p, &scripts, &owned).page(page);
         diags.extend(d);
-        if !is_404 && !page.pattern.contains(':') {
+        if !special && !page.pattern.contains(':') {
             mark_current(&mut exp.body, &page.pattern, false);
         }
         img::rewrite(&mut exp.head, assets, w, prod);
@@ -869,7 +869,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         diags.extend(a11y::check(&p.files, &exp.body));
         routes.check(&p.files, &exp.body, diags);
         manifests.page(p, &exp.head, diags);
-        if !is_404 {
+        if !special {
             let modules = page.module.iter().chain(exp.components.values().filter_map(|c| c.module.as_ref()));
             missing_actions.page(page, modules, &action_calls, &sources);
         }
@@ -886,7 +886,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
                 let ssr = js::exports(src).iter().any(|(n, v)| n == "ssr" && v.as_deref() == Some("true"));
                 (names.iter().any(|n| n == "load"), ssr)
             }
-            None => (false, false),
+            None => (false, page.out_name == project::ERROR_PAGE),
         };
         let owner = |m: &PathBuf| scripts.get_key_value(m).map(|(k, info)| expand::OwnerScript { file: p.origin(k), info });
         let comp_tags: Vec<(String, String)> = exp.components.values().map(|c| (c.id.clone(), format!("<{}-{}>", if c.id == c.name { "c" } else { "p" }, c.name))).collect();
@@ -908,7 +908,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         sc.run(&exp.body);
         sc.head(&exp.head);
         let described = exp.head.iter().any(|n| matches!(n, html::Node::Element(e) if e.is("meta") && e.value("name").is_some_and(|v| v.eq_ignore_ascii_case("description"))));
-        if !is_404 && !described {
+        if !special && !described {
             diags.push(Diagnostic::warning(
                 &p.files[page.html as usize],
                 1,
@@ -938,7 +938,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         }
         diags.extend(sc.diags);
         shared_classes.extend(sc.shared_classes);
-        let page_classes = if is_404 {
+        let page_classes = if special {
             shared_classes.extend(sc.page_classes);
             BTreeSet::new()
         } else {
@@ -957,7 +957,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         let scripts = page.module.is_some() || exp.components.values().any(|c| c.module.is_some()) || !sc.stores.is_empty() || overlays;
         let server_only = ssr && !scripts && !scan.opens && kernel::server_only(&exp.body, &bodies);
         let title = !ssr && bound_title(&exp.head).is_some();
-        let url_text = !title && !server_only && !is_404 && !ssr && !loader && !scripts && !scan.opens && scan.directive && kernel::url_text(&mut exp.body, &bodies, &page.pattern);
+        let url_text = !title && !server_only && !special && !ssr && !loader && !scripts && !scan.opens && scan.directive && kernel::url_text(&mut exp.body, &bodies, &page.pattern);
         let reactive = !server_only && !url_text && (scan.directive || scripts || loader || title);
         let overlays = overlays || scan.opens;
         let described = if reactive {
@@ -968,7 +968,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
             }
             None
         };
-        outs.push(PageOut { page, exp, loader, ssr, server_only, url_text, stores: sc.stores, page_classes, is_404, overlays, bodies, scan, frame, described });
+        outs.push(PageOut { page, exp, loader, ssr, server_only, url_text, stores: sc.stores, page_classes, special, overlays, bodies, scan, frame, described });
     }
     diags.extend(missing_actions.diags());
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
@@ -1483,7 +1483,7 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
         });
         let total_css_gz = shared_css_gz + rc.gz;
         report.css_gzip_bytes = report.css_gzip_bytes.max(total_css_gz);
-        if !o.is_404 {
+        if !o.special {
             let mut route = json!({ "pattern": o.page.pattern, "html": html_url, "entry": entry_url, "modules": module_urls, "loader": o.loader, "ssr": o.ssr });
             if !build.is_empty() {
                 route["build"] = json!(build);
@@ -1558,7 +1558,7 @@ fn build_id(js: &HashMap<String, String>, css: &str, route_css: &[RouteCss], out
 
 struct ServerRoute {
     pattern: String,
-    server: PathBuf,
+    server: Option<PathBuf>,
     ssr: bool,
     whole: bool,
     template: Value,
@@ -1569,8 +1569,10 @@ struct ServerRoute {
 fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, w: &mut Writer, report: &mut BuildReport, diags: &mut Vec<Diagnostic>) {
     let (sources, deps, mods) = (&a.sources, &client.deps, &client.mods);
     let mut server_routes = Vec::new();
+    let mut error_route = None;
     for (o, doc) in a.outs.iter().zip(&client.docs) {
-        if let Some(server) = &o.page.server {
+        let is_error = o.page.out_name == project::ERROR_PAGE;
+        if o.page.server.is_some() || is_error {
             let mut ssr_scripts = SsrScripts::default();
             let (template, shell) = if o.server_only {
                 (compile::bare_ops(&o.exp.body, &o.bodies), Value::String(doc.clone()))
@@ -1582,18 +1584,24 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
             } else {
                 (Value::Null, Value::Null)
             };
-            server_routes.push(ServerRoute { pattern: o.page.pattern.clone(), server: server.clone(), ssr: o.ssr, whole: o.server_only, template, shell, scripts: ssr_scripts });
+            let route = ServerRoute { pattern: o.page.pattern.clone(), server: o.page.server.clone(), ssr: o.ssr, whole: o.server_only, template, shell, scripts: ssr_scripts };
+            if is_error {
+                error_route = Some(route);
+            } else {
+                server_routes.push(route);
+            }
         }
     }
     let has_public_md = p.public_files.iter().any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")));
     diags.extend(check_endpoints(p, sources));
     report.has_server = !server_routes.is_empty() || !p.endpoints.is_empty() || p.middleware.is_some() || p.layout_server.is_some();
     let emit_worker = report.has_server || has_public_md;
+    let error_route = error_route.filter(|_| report.has_server);
     let handler = p.framework.join("server/handler.js");
     let node_adapter = p.framework.join("server/node.mjs");
     if emit_worker && opts.root.join(&handler).is_file() {
         let mut script_ids: BTreeMap<PathBuf, usize> = BTreeMap::new();
-        for r in &server_routes {
+        for r in server_routes.iter().chain(&error_route) {
             for m in r.scripts.page.iter().chain(r.scripts.components.iter().map(|(_, m)| m)) {
                 let next = script_ids.len();
                 script_ids.entry(m.clone()).or_insert(next);
@@ -1603,7 +1611,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         if report.has_server {
             entries.push(node_adapter.clone());
         }
-        entries.extend(server_routes.iter().map(|r| r.server.clone()));
+        entries.extend(server_routes.iter().filter_map(|r| r.server.clone()));
         entries.extend(p.endpoints.iter().map(|e| e.file.clone()));
         entries.extend(p.middleware.clone());
         entries.extend(p.layout_server.clone());
@@ -1650,9 +1658,11 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         let mut worker = format!("import {{ createHandler }} from './{}'\n", deps::asset_path(&rel_str(&handler)));
         let node_adapter = deps::asset_path(&rel_str(&node_adapter));
         for (i, r) in server_routes.iter().enumerate() {
-            worker.push_str(&format!("import * as s{i} from {}\n", import_spec(&r.server)));
+            if let Some(server) = &r.server {
+                worker.push_str(&format!("import * as s{i} from {}\n", import_spec(server)));
+            }
         }
-        let lazy: BTreeSet<&PathBuf> = server_routes.iter().flat_map(|r| &r.scripts.lazy).collect();
+        let lazy: BTreeSet<&PathBuf> = server_routes.iter().chain(&error_route).flat_map(|r| &r.scripts.lazy).collect();
         for (m, i) in &script_ids {
             let spec = import_spec(m);
             if lazy.contains(m) {
@@ -1684,8 +1694,7 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
         if !public_urls.is_empty() {
             worker.push_str(&format!("  files: {},\n", json!(public_urls)));
         }
-        worker.push_str("  routes: [\n");
-        for (i, ServerRoute { pattern, ssr, whole, template, shell, scripts, .. }) in server_routes.iter().enumerate() {
+        let extras = |ServerRoute { whole, scripts, .. }: &ServerRoute| {
             let mut extra = String::new();
             if *whole {
                 extra.push_str(", whole: true");
@@ -1697,6 +1706,15 @@ fn emit_server(p: &Project, a: &Analysis, client: &Client, opts: &BuildOptions, 
                 let list: Vec<String> = scripts.components.iter().map(|(id, m)| format!("{}: m{}", json!(id), script_ids[m])).collect();
                 extra.push_str(&format!(", components: {{ {} }}", list.join(", ")));
             }
+            extra
+        };
+        if let Some(r) = &error_route {
+            worker.push_str(&format!("  error: {{ template: {}, shell: {}{} }},\n", r.template, r.shell, extras(r)));
+        }
+        worker.push_str("  routes: [\n");
+        for (i, r) in server_routes.iter().enumerate() {
+            let ServerRoute { pattern, ssr, template, shell, .. } = r;
+            let extra = extras(r);
             worker.push_str(&format!("    {{ pattern: {}, server: s{i}, ssr: {ssr}, template: {template}, shell: {shell}{extra} }},\n", json!(pattern)));
         }
         for (i, e) in p.endpoints.iter().enumerate() {

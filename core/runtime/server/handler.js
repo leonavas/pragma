@@ -69,6 +69,22 @@ async function findMarkdown(path, request, env) {
   return null
 }
 
+// An endpoint owns its headers: only the MIME sniffing guard is added.
+function secure(res, own) {
+  if (res.status === 101) return res
+  const csp = res.headers.get('content-security-policy') ?? ''
+  const wanted = { 'x-content-type-options': 'nosniff' }
+  if (!own && res.headers.get('content-type')?.startsWith('text/html')) {
+    wanted['referrer-policy'] = 'strict-origin-when-cross-origin'
+    if (!/\bframe-ancestors\b/i.test(csp)) wanted['x-frame-options'] = 'SAMEORIGIN'
+  }
+  const missing = Object.entries(wanted).filter(([name]) => !res.headers.has(name))
+  if (!missing.length) return res
+  const out = new Response(res.body, res)
+  for (const [name, value] of missing) out.headers.set(name, value)
+  return out
+}
+
 function later(promise, ctx) {
   if (ctx?.waitUntil) ctx.waitUntil(promise)
   else return promise
@@ -76,7 +92,7 @@ function later(promise, ctx) {
 
 const splice = (html, open, end, body) => html.slice(0, open.index + open[0].length) + body + html.slice(end)
 
-export function createHandler({ routes, middleware, service, layout, build = '', files = [] }) {
+export function createHandler({ routes, middleware, service, layout, error: errorRoute, build = '', files = [] }) {
   const table = sortRoutes(routes)
   const publicFiles = new Set(files)
   const markdownFiles = new Map()
@@ -157,7 +173,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
       const path = url.pathname
       if (path === OTEL) return ingest(request, env, ctx)
       if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
-      if (reads(request) && isStatic(path)) return staticFile(request, env, path)
+      if (reads(request) && isStatic(path)) return secure(await staticFile(request, env, path))
 
       const api = apiTarget(path)
       let kind = api?.kind ?? null
@@ -169,7 +185,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
       const md = kind === 'page' && env.ASSETS && !/\.[^/]*$/.test(path) ? await markdownFor(path, request, env) : null
       if (kind === 'page' && (path.endsWith('.html') || !m?.route.ssr)) kind = null
       const guarded = Boolean(middleware) && !path.startsWith(ASSETS) && !path.startsWith(PRAGMA)
-      if (!kind && !guarded) return dispatch()
+      if (!kind && !guarded) return secure(await dispatch())
 
       const isApi = api !== null
       const client = request.headers.get('x-pragma-build')
@@ -232,6 +248,16 @@ export function createHandler({ routes, middleware, service, layout, build = '',
         return serveFile()
       }
 
+      async function errorPage(error) {
+        if (!errorRoute || !reads(request)) return null
+        try {
+          return await renderErrorPage(errorRoute, event, layout, error)
+        } catch (err) {
+          log.error(`routes/_error.html: ${messageOf(err)}`, err)
+          return null
+        }
+      }
+
       async function failure(err) {
         if (err instanceof Redirect) {
           if (isApi) return json({ redirect: { status: err.status, location: err.location } })
@@ -244,12 +270,12 @@ export function createHandler({ routes, middleware, service, layout, build = '',
             const missing = await notFoundPage(request, env)
             if (missing) return missing
           }
-          return plain(bodyFor(request, err.body.message), err.status)
+          return (await errorPage({ ...err.body, status: err.status })) ?? plain(bodyFor(request, err.body.message), err.status)
         }
         const message = messageOf(err)
         log.error(message, err)
         if (jsonError) return fail(message, 500)
-        return plain('Internal error', 500)
+        return (await errorPage({ message: 'Internal error', status: 500 })) ?? plain('Internal error', 500)
       }
 
       const resolve = () => dispatch().catch(failure)
@@ -266,7 +292,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
         res = await resolve()
       }
       if (build && (isApi || kind === 'page')) headers.set('x-pragma-build', build)
-      res = finish(res, { api: isApi, headers, cookies: setCookieLines() })
+      res = secure(finish(res, { api: isApi, headers, cookies: setCookieLines() }), kind === 'endpoint')
 
       const status = res.status
       if (kind) {
@@ -463,6 +489,16 @@ async function page(m, event, layout) {
     if (link) headers.set('link', link)
   }
   return new Response(bodyFor(request, html), { status, headers })
+}
+
+async function renderErrorPage(route, event, layout, error) {
+  const { request, query, log } = event
+  const shared = layout?.load ? await Promise.resolve().then(() => layout.load(event)).catch(() => null) : null
+  const scope = { data: null, layout: shared ?? null, params: {}, query, page: { loading: false, error } }
+  const [script, components] = await Promise.all([loadScript(route.page), loadScripts(route.components)])
+  const body = renderPage(route.template, scope, { page: script, components, log })
+  const html = route.whole ? wholeShell(route.shell, body, scope) : shellWith(route.shell, body, { error, layout: scope.layout }, scope)
+  return new Response(bodyFor(request, html), { status: error.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
 
 function renderError(route, scope, error, log) {

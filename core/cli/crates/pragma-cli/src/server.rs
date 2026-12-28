@@ -240,6 +240,7 @@ async fn handle(site: Arc<Site>, req: Request<Incoming>) -> Result<Response<Body
 
 async fn page(site: &Site, req: &Request<Incoming>, rel: &str, status: StatusCode, vary: bool) -> Response<Body> {
     let mut res = file_response(site, rel, status, req.headers()).await;
+    security_headers(res.headers_mut());
     if req.method() == Method::HEAD {
         *res.body_mut() = empty();
     }
@@ -247,6 +248,14 @@ async fn page(site: &Site, req: &Request<Incoming>, rel: &str, status: StatusCod
         vary_accept(&mut res);
     }
     res
+}
+
+fn security_headers(headers: &mut HeaderMap) {
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if headers.get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/html")) {
+        headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    }
 }
 
 fn prefers_markdown(headers: &HeaderMap) -> bool {

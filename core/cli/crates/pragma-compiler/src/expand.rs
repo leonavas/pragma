@@ -91,7 +91,7 @@ impl<'p> Expander<'p> {
         let css = page.css.as_ref().map(|_| self.p.scope_token("page", &page.out_name));
         let sc = Scope { from: &page.dir, props: None, bound_props: HashMap::new(), script: true, slots: None, css };
         let mut page_nodes = self.expand_nodes(&content, &sc);
-        if page.out_name != "_404" {
+        if page.pattern != "*" {
             for dir in page.dir.ancestors() {
                 if dir == Path::new("routes") || !dir.starts_with("routes") {
                     break;
