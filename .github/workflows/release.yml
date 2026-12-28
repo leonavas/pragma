@@ -78,14 +78,6 @@ jobs:
             os: ubuntu-24.04-arm
             bin: pragma
             archive: pragma-aarch64-unknown-linux-gnu.tar.gz
-          - target: x86_64-apple-darwin
-            os: macos-15
-            bin: pragma
-            archive: pragma-x86_64-apple-darwin.tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-15
-            bin: pragma
-            archive: pragma-aarch64-apple-darwin.tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             bin: pragma.exe
@@ -125,6 +117,46 @@ jobs:
         with:
           name: archive-${{ matrix.target }}
           path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  # macOS runners are often not available for a long time, so the release does not wait for them:
+  # macos-assets adds these archives to the release when they are built.
+  build-macos:
+    name: Build (${{ matrix.target }})
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/cli -> target
+
+      - name: Set the version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: perl -0pi -e 's/^version = ".*?"/version = "$ENV{VERSION}"/m' core/cli/Cargo.toml
+
+      - name: Build pragma release binary
+        run: cargo build --release --manifest-path core/cli/Cargo.toml -p pragma-cli --target ${{ matrix.target }}
+
+      - name: Package archive
+        run: tar -czf "pragma-${{ matrix.target }}.tar.gz" -C "core/cli/target/${{ matrix.target }}/release" pragma
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: pragma-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   test:
@@ -241,6 +273,41 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
         run: gh release create "v$VERSION" release-assets/* --generate-notes --title "v$VERSION" --verify-tag
+
+  macos-assets:
+    name: Add the macOS archives to the release
+    needs: [version, build-macos, release]
+    if: always() && needs.release.result == 'success' && needs.build-macos.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: sha256sum pragma-* > SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/pragma-*-apple-darwin.tar.gz
+            release-assets/SHA256SUMS.txt
+
+      - name: Upload to the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release upload "v$VERSION" release-assets/pragma-*-apple-darwin.tar.gz release-assets/SHA256SUMS.txt --clobber
 
   site:
     name: Deploy the site

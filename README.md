@@ -145,8 +145,11 @@ Work on `dev`; merge `dev` into `main` to release.
 - **`main` (stable):** `.github/workflows/release.yml` runs on each push to `main`:
   - Version: `core/cli/Cargo.toml` as is when it has no tag yet (to choose a minor, run
     `cargo xtask release X.Y.0` on `dev` without `--tag`), else the next patch.
-  - It runs the tests, builds Linux, macOS and Windows, then commits `Release vX.Y.Z` (version bump
-    and `.pragma/` sync), tags it, and publishes the GitHub Release with `SHA256SUMS.txt`. It moves
+  - It runs the tests, builds Linux and Windows, then commits `Release vX.Y.Z` (version bump
+    and `.pragma/` sync), tags it, and publishes the GitHub Release with `SHA256SUMS.txt`. The
+    release does not wait for macOS (its runners are often not available): the macOS archives and
+    the updated `SHA256SUMS.txt` are added when their builds end. If they fail, re-run the failed
+    jobs. It moves
     `dev` to that commit when `dev` has no newer commits.
   - Then it runs `build.yml` on `main`, which checks the site and deploys it to Cloudflare Workers
     (repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`).
