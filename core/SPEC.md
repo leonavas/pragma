@@ -39,11 +39,13 @@ core/
 ```
 <app>/
   AGENTS.md            agent rules (CLAUDE.md points to it)
-  pragma.json          config: { "name", "lang", "webmcp" } ("budgets" from older apps is ignored)
+  pragma.json          config: { "name", "lang", "webmcp", "csp" } ("budgets" from older apps is ignored)
                        "webmcp": true (default when absent) | false (§3.1)
   routes/
     _layout.html       root layout; contains <main data-page><slot></slot></main>
     _404.html
+    _error.html        page for a failed request, status other than 404 (optional)
+    _middleware.server.js  _worker.server.js   (optional, §5)
     index.html         → / (its <script> and <style> at the top, §4)
     index.js           the page script as a file instead (optional)
     index.server.js    page data (optional)
@@ -58,6 +60,7 @@ core/
     state/<name>.js    shared state (store, §4; reached through `shared`)
     theme.css          global tokens and custom classes
   utils/               pure JS functions
+  tests/<name>.test.js run by `pragma test` (optional, §11)
   public/              files copied as-is
   core/                framework (generated; do not edit)
 ```
@@ -344,7 +347,13 @@ export const ssr = false
 - In the `<head>` of pages with a loader, the build injects a minimal inline script that starts
   the fetch before modules: `self.__pd = fetch('/_data' + location.pathname + location.search)`.
   The runtime uses `self.__pd` if present.
-- `call('name', input)` (from `pragma`) → `POST /_action/<path>/<name>` with JSON → action result.
+- `call('name', input, { signal, progress })` (from `pragma`) → `POST /_action/<path>/<name>` with JSON → action result.
+  `input` can be a `<form>`, `FormData` or an object. With a `File` inside it goes as
+  `multipart/form-data` with the header `x-pragma-action`: part `input` = the JSON with `null` for each
+  file, part `paths` = the JSON path of each file, parts `file0`, `file1`….
+- `export const inputs = { name: { field: { type, required, … } } }` in a page `.server.js`: the server
+  checks and converts the input before the action (422 with `fields`), drops undeclared fields, and
+  accepts files only for declared `file` fields (415, 413 over the declared total).
   `stream('name', input, { signal })` → same request (`accept: application/x-ndjson, application/json`),
   async iterator over the NDJSON lines of a streamed `Response`.
 - Wire contract for `/_data` and `/_action`: success → 200 with the JSON (`{ "data" }` for
@@ -382,11 +391,16 @@ export const ssr = false
   `{"redirect":{"status","location"}}` (also a 30x `Response` from an action or middleware);
   error → its status with `{"error": body}` (`body` = `{ message, ... }`). Documents: redirect →
   real 30x + `Location`; error → SSR shell with `page.error` and the status, or `_404.html` (404) /
-  plain text. Endpoints: real 30x; error → its status with `{"error": body}`.
+  `_error.html` with `page.error` (rendered by the server) / plain text. Endpoints: real 30x; error → its status with `{"error": body}`.
 - Action returning a `Response`: passed through untouched (status, headers, streaming body).
 - `routes/_middleware.server.js` exports `handle({ ...context, next })`; runs before every
   request except `/assets/*`, `/_pragma/*`, `/_otel`; `next()` returns the `Response`; must return
   a `Response`.
+- `routes/_worker.server.js` exports `scheduled`, `email`, `queue` (one context object each) and
+  classes; `worker.js` re-exports the classes and `createHandler` wraps the events.
+- Default headers: `nosniff` on every response; `referrer-policy` and `x-frame-options: SAMEORIGIN` on
+  HTML that is not from an endpoint; a header the app sets wins. `"csp"` in `pragma.json` → a
+  `<meta http-equiv>` policy per page with the hashes of its inline scripts.
 - Endpoint: `routes/<path>.server.js` without `.html`, exports only `GET`, `HEAD`, `POST`, `PUT`,
   `PATCH`, `DELETE`, `OPTIONS`; each returns a `Response` (else 500 naming the file). `HEAD`
   falls back to `GET`; other methods → 405 with `Allow`. WebSocket (101) only on Workers.
@@ -574,7 +588,8 @@ Errors with file:line:column, rule and message.
   imported from `pragma`, reserved `$`/`$pragma` (`js/component-script`); `pragma` imported
   outside a script (`js/import`); `data` read at the top level (`js/top-level-data`); a
   top-level `let`/`const` computed from state or a prop at startup and never reassigned
-  (`js/stale-derived`); a top-level function used as a value in a test, operator or template
+  (`js/stale-derived`); input of `call('x', …)` or of the form it sends that does not match
+  `inputs.x` (`js/action-input`); a top-level function used as a value in a test, operator or template
   without a call (`js/derived-call`); `$x` in a script (`js/dollar-in-script`). All script rules
   of a file are reported in one pass; only `js/legacy-api` stops the HTML name checks.
 - HTML: unknown or legacy syntax; invalid path root; `<for>` without `key`; malformed block or
@@ -588,6 +603,8 @@ Errors with file:line:column, rule and message.
   expression argument (`html/invalid-path`); misplaced or
   wrongly bound head tags (`html/head`, §5.1); `<script>` with `src` or attributes, two
   `<script>`s, or one that is not at the top level of a page or component (`html/script`).
+- Server files: `inputs` with an unknown rule, type or action (`app/inputs`); other exports in
+  `routes/_worker.server.js`, or that file in another folder (`app/worker`).
 - CSS: unknown class; arbitrary value; a hand-written vendor-prefixed property that has a standard
   one (`css/vendor-prefix`; `-webkit-line-clamp`, `-webkit-box-orient`, `-webkit-text-stroke*`,
   `-webkit-tap-highlight-color`, `-webkit-text-fill-color` and the font-smoothing ones are allowed).
@@ -639,6 +656,9 @@ Errors with file:line:column, rule and message.
   changes; `.wrangler/` is not watched.
 - `pragma serve`: same server without watch, over `dist/`. Ctrl+C or SIGTERM also stop the
   child node.
+- `pragma test [filter] [--json]`: dev build to `.pragma/dev/test`, then `node --test` over
+  `tests/**/*.test.js` with `pragma/test` (`start()` runs the built handler with in-memory D1, KV
+  and R2). Exit 1 on a failed test. Needs Node 22.15.
 - Markdown for agents: a request without a file extension whose `Accept` lists
   `text/markdown` with a q greater than or equal to that of `text/html` (or `text/html` absent;
   browsers never send `text/markdown`) gets the static
@@ -755,12 +775,13 @@ transition rules shared by both kinds of navigation.
 
 ```js
 // core/server/handler.js
-export function createHandler({ routes }) → { fetch(request, env, ctx) }
+export function createHandler({ routes }) → { fetch(request, env, ctx), scheduled?, email?, queue? }
 // routes: [{ pattern: '/shop/:id', server: <.server.js namespace>, ssr: bool,
 //            template: <compiled ops> | null, shell: '<prebuilt page html>' | null,
 //            page?: <page script module>, components?: { '<data-c id>': <component script module> } }
 //          | { pattern: '/files/:name', endpoint: <.server.js namespace>, file: 'routes/files/[name].server.js' }]
 // middleware?: handle from routes/_middleware.server.js
+// error?: the compiled routes/_error.html; events?: the event functions of routes/_worker.server.js
 ```
 - `page`/`components`: the compiled scripts (factories, §4) an `ssr` route renders with, only
   those whose imports are all app code; `render.js` `renderPage(ops, scope, { page, components, log })`

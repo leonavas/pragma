@@ -9,6 +9,7 @@
 | `pragma build [--allow-outdated-core] [--json]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). `Fonts` is the size of the preloaded font files; over 100 kB the build prints a warning: ask the user before you change a font. Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). `--json` prints the report (`ok`, `warnings`, `pages` with the sizes above) to stdout instead; a failed build prints `{ ok: false, diagnostics }`. The JSON shape can change before 1.0. |
 | `pragma build --explain [route] [--json]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
+| `pragma test [filter] [--json]` | Builds the app and runs `tests/**/*.test.js` against its server code (`testing.md`). |
 | `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Outside `.pragma/`, it only creates the skill links and adds them to `.gitignore` (see below). |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
 
@@ -49,6 +50,7 @@ Fix the root cause; do not work around a rule.
 | `js/current-target` | Pass the element with `el` (`@click="move(event, el)"`): in a handler, `event.currentTarget` is the page root. |
 | `js/unread-state` | A store `let` changes but nothing reads it, so nothing re-renders (a counter that "forces" a render). Read the changed value itself through `shared`, or delete the `let`. |
 | `js/unknown-action` | `call('x')`/`stream('x')` runs action `x` of the current page's `.server.js`. A page or component script calls an action that a route showing it does not export (a component is checked on every route that uses it). Add `x` to `export const actions` of each route listed, or call it only from pages that have it (`data.md`). |
+| `js/action-input` (warning when only the native `required` is missing) | What `call('x', …)` or its form sends differs from `inputs.x` of the page's `.server.js`: a field the server drops, a required field that is not sent, a file on only one side. Make both sides equal (`data.md`, Action inputs). |
 | `js/dollar-in-script` | Write `x` in JS; `$x` is HTML only. |
 | `html/legacy-syntax`, `html/unknown-directive` | Use pragma syntax (`syntax.md`). Replace foreign attributes (`v-if`, `x-show`, `v-bind:href`, `on:click`, `*ngIf`, `[disabled]`, `className`) with pragma forms (`<if path>`, `:show`, `:href`, `@click`). |
 | `html/data-attribute` | Do not write `data-*` by hand. Use short forms (`{path}` instead of `data-text`), `:data-x="path"`, `.name="path"`, `aria-*`, or role/label/id. |
@@ -76,6 +78,8 @@ Fix the root cause; do not work around a rule.
 | `css/unmatched-selector` (warning) | A page or component selector matches no element its owner writes (slot content, child component markup). Wrap the outside part in `:global(…)` or move the style to the writer (`css.md`). |
 | `app/structure`, `app/route-conflict` | Follow structure and route rules (`structure.md`, `routes.md`). |
 | `app/layout-load` | `routes/_layout.server.js` exports only `load`, which returns what the layout shows (read it as `layout`) (`data.md`). |
+| `app/inputs` | `export const inputs` has an unknown rule or type, or names an action that does not exist (`data.md`, Action inputs). |
+| `app/worker` | `routes/_worker.server.js` exports only `scheduled`, `email`, `queue` and classes (`data.md`, Worker events). |
 | `app/endpoint`, `app/middleware` | An endpoint exports only `GET`/`POST`/`PUT`/`PATCH`/`DELETE`; the middleware exports `handle` (`data.md`). |
 | `app/endpoint-json` (warning) | An endpoint answers JSON. Use `load` and actions for page data (`data.md`). |
 | `app/package` | Follow package rules (`packages.md`). |
@@ -174,6 +178,8 @@ Then deploy with `npx wrangler@4 deploy` (no `--config`).
 | SQL database (D1) | `npx wrangler@4 d1 create <db>`, then binding `DB`. | `db.get`, `db.all`, `db.run` |
 | Key-value store (KV) | `npx wrangler@4 kv namespace create <ns>`, then binding `KV`. | `kv.get`, `kv.put`, `kv.delete` |
 | File storage (R2) | `npx wrangler@4 r2 bucket create <bucket>`, then binding `FILES`. | `files.get`, `files.put`, `files.delete` |
+| Cron | `"triggers": { "crons": ["0 3 * * *"] }`, and `scheduled` in `routes/_worker.server.js` (`data.md`). | |
+| Durable Object | `durable_objects.bindings` and `migrations`, and the class in `routes/_worker.server.js`. | `env.NAME` |
 | Custom domain | `routes` with `custom_domain: true`. The zone must be in the same Cloudflare account. | |
 | Log export (OTLP) | `OTEL_*` in `vars`, headers with a token as a secret (`logs.md`). | |
 

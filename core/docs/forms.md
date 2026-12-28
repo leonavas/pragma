@@ -1,6 +1,6 @@
 # Forms: values, select and styled select
 
-Every `<form>` is a WebMCP tool (`webmcp.md`). Read values with `new FormData(event.target)` in `@submit`.
+Every `<form>` is a WebMCP tool (`webmcp.md`). To save it, send the form to an action: `call('book', event.target)` (`data.md`, Action inputs). To read values in the page, use `new FormData(event.target)` in `@submit`.
 
 ## Values from `:model`
 

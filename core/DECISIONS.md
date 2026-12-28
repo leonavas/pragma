@@ -263,6 +263,24 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   `PRAGMA_ORIGIN` gives the public origin (an explicit setting, never a request header);
   `X-Forwarded-Host` is not trusted anywhere, so it is not used here. Same shape as Go 1.25
   `CrossOriginProtection`. Endpoints stay unchecked (webhooks are cross-site by design).
+- **[firm v0]** (2026-12-28) `export const inputs` in a page `.server.js` declares the input of each
+  action with the names of the HTML constraint attributes; the server checks it (422 with `fields`)
+  and `check` compares it with each `call()` and the form it sends. *Why:* 8 of 12 real apps checked
+  `typeof input.x` by hand and none used the recommended `valibot`. Rejected: a contract derived only
+  from the form (an action is also called without one), a schema library (one more API; the agent
+  already knows `required`, `min`, `maxlength`), required by default (it would differ from HTML).
+- **[firm v0]** (2026-12-28) Files go through actions: `call` sends `multipart/form-data` when the input
+  has a `File`, and only an action with a declared `file` field takes it, so there is always a limit.
+  The `x-pragma-action` header forces the CORS preflight that a multipart form skips. *Why:* v3chat sent
+  base64 in JSON and imob-take wrote an endpoint, which has no CSRF check. Part names are plain
+  (`file0`): Workers does not decode the `%22` that browsers write for a quote.
+- **[firm v0]** (2026-12-28) `routes/_worker.server.js` for `scheduled`, `email`, `queue` and classes; no
+  `fetch`. *Why:* three apps wrapped `dist/server/worker.js` by hand, and two of them loaded the same
+  module twice (source and `dist`).
+- **[firm v0]** (2026-12-28) Security headers by default, `x-frame-options` left out when the app sends
+  `frame-ancestors`. CSP is opt-in (`"csp"` in `pragma.json`) and goes in a `<meta>` with hashes.
+  *Why:* seven apps wrote the headers by hand; prebuilt pages cannot carry a nonce; a policy on by
+  default would break apps with third-party scripts.
 - **[superseded]** SSR via `HTMLRewriter` on Workers and `lol_html` in `pragma serve`: replaced
   by compiled ops rendered by the JS handler.
 - **[superseded]** "No SSR (SPA + API)".
@@ -868,6 +886,11 @@ entries hold only the what and the why.
 - **[proposal]** Optional WASM/WASI build (e.g. `wasmtime --dir=.`) as a real sandbox and for a
   browser playground.
 - **[superseded]** "`pragma check` validates only JavaScript".
+
+- **[firm v0]** (2026-12-28) `pragma test` runs `tests/**/*.test.js` with the Node test runner against the
+  built handler: no port, no browser, in-memory D1 (`node:sqlite`), KV and R2. *Why:* `check` proves the
+  rules, not the behavior, and an agent needs a fast answer with `expected` and `actual` (`--json`).
+  Rejected: vitest (a dependency and a config), a browser runner in the CLI.
 
 ## Agent-first and WebMCP
 

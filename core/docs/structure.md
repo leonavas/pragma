@@ -10,11 +10,12 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
   pragma.json              { "name": "app", "lang": "en", "webmcp": true }
   package.json             optional: npm packages in dependencies (packages.md)
   routes/
-    _layout.html  _404.html
+    _layout.html  _404.html  _error.html (optional)
     index.html             page / (optional <script> and <style> at top)
     index.js               optional page script file instead of <script>
     index.server.js        optional server data and actions
     _middleware.server.js  optional; runs before every request
+    _worker.server.js      optional; cron, email, queues, Durable Objects
     files/
       [name].server.js     endpoint /files/:name (no .html; returns a Response)
     shop/
@@ -28,6 +29,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
     state/<name>.js        stores (access through `shared`, never import)
     theme.css              tokens and global custom classes
   utils/                   pure functions
+  tests/                   optional; <name>.test.js for `pragma test`
   public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS url(/…) or a static <img>/<source>/<video> names also get a hashed /assets/ copy
   .pragma/                 framework (runtime, docs and the pragma skill SKILL.md, base.css, version); do not edit
 ```
@@ -38,6 +40,14 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 - `lang` sets `<html lang>` (default `"en"`).
 - `webmcp` (default `true`) turns every `<form>` into an agent tool and enables `webmcp/*` rules (`webmcp.md`).
 - `update` (default `"popup"`): what a tab shows when a deploy leaves it unable to continue: `"popup"`, `"event"` (the app shows its own) or `"off"` (`deploys.md`).
+
+- `csp` (default off): `true` adds a Content Security Policy to every page: only the app's own scripts, styles, fonts and requests. The build adds the hash of each inline script it writes. Give an object to allow other origins:
+
+```json
+{ "name": "shop", "csp": { "script-src": ["https://js.stripe.com"], "frame-src": ["https://js.stripe.com"], "connect-src": ["https://api.example.com"] } }
+```
+
+Open each page with the browser console after you turn it on: a blocked origin shows there.
 
 ## `.pragma/` versioning
 
@@ -55,6 +65,9 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 | Nested layout | `routes/<folder>/_layout.html` |
 | Server-only helper or JSON | `routes/<folder>/_name.server.js`, `_name.json` |
 | Middleware (auth, headers) | `routes/_middleware.server.js` |
+| Cron, e-mail, queue, Durable Object | `routes/_worker.server.js` |
+| Page for a failed request (403, 500) | `routes/_error.html` |
+| Test | `tests/<name>.test.js` |
 | Endpoint (file, stream, webhook, WebSocket) | `routes/<path>.server.js` without `.html` |
 | Route-local component | `routes/<folder>/_components/<name>/` |
 | Shared component | `lib/components/<name>/` |
@@ -65,7 +78,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 
 ## Rules
 
-- A leading `_` makes a file or folder private (not a route). Only `_layout.html`, `_404.html`, and `routes/_middleware.server.js` are special.
+- A leading `_` makes a file or folder private (not a route). Only `_layout.html`, `_404.html`, `_error.html`, `routes/_middleware.server.js` and `routes/_worker.server.js` are special.
 - Put at most one `<script>` and one `<style>` at the top level of a page or component `.html` (never in layouts). Or use `.js`/`.css` with the same base name, not both.
 - Do not create `src/`, `pages/`, `styles/`, or `helpers/`.
 - Put CSS in a component or page `<style>`, a component `.css`, or `lib/theme.css`.

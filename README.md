@@ -103,6 +103,7 @@ text.
 | `pragma check [--strict]` | Checks JS, HTML, CSS, accessibility and WebMCP tools. |
 | `pragma build` | Builds `dist/`. |
 | `pragma build --explain [route]` | Shows which line pulled each JS module into each route. |
+| `pragma test` | Runs `tests/` against `load`, actions, endpoints and Worker events. |
 | `pragma serve` | Serves `dist/` as in production (port 3000). |
 | `pragma upgrade` | Syncs `.pragma/` in an app with the installed CLI version. |
 | `pragma self-update [version]` | Updates the CLI binary from GitHub Releases. |
