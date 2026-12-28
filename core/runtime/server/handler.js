@@ -140,7 +140,9 @@ export function createHandler({ routes, middleware, service, layout, error: erro
 
   async function notFoundPage(request, env) {
     if (!env.ASSETS) return null
-    const missing = await env.ASSETS.fetch(new Request(new URL('/_404', request.url), { headers: request.headers }))
+    const headers = new Headers(request.headers)
+    for (const name of ['if-none-match', 'if-modified-since', 'range']) headers.delete(name)
+    const missing = await env.ASSETS.fetch(new Request(new URL('/_404', request.url), { headers }))
     if (!missing.ok) return null
     return new Response(bodyFor(request, missing.body), { status: 404, headers: missing.headers })
   }
@@ -181,7 +183,7 @@ export function createHandler({ routes, middleware, service, layout, error: erro
     const m = matchRoute(await pages(request, env), new URL(request.url).pathname)
     if (m?.route.html && !m.route.ssr) {
       const page = await env.ASSETS.fetch(new Request(new URL(pageUrl(m.route.html), request.url), request))
-      if (page.ok) return page
+      if (page.ok || page.status === 304) return page
     }
     return (await notFoundPage(request, env)) ?? res
   }
