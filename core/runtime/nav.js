@@ -7,7 +7,7 @@ const q = (s, r = d) => r.querySelector(s), qa = (s, r = d) => r.querySelectorAl
 const positions = new Map(), noop = () => {}
 let active = null
 
-const own = el => (el.localName === 'meta' ? el.name !== 'viewport' && !el.hasAttribute('charset') : el.localName === 'link' && el.rel !== 'stylesheet' && el.rel !== 'modulepreload' && !el.hasAttribute(ROUTE_CSS))
+const own = el => (el.localName === 'meta' ? el.name !== 'viewport' && !el.hasAttribute('charset') && el.httpEquiv.toLowerCase() !== 'content-security-policy' : el.localName === 'link' && el.rel !== 'stylesheet' && el.rel !== 'modulepreload' && !el.hasAttribute(ROUTE_CSS))
 
 function syncHead(doc) {
   d.title = doc.title

@@ -15,6 +15,7 @@ pub struct Config {
     pub lang: String,
     pub webmcp: bool,
     pub update: String,
+    pub csp: Option<crate::csp::Extra>,
 }
 
 #[derive(Debug, Clone)]
@@ -314,10 +315,14 @@ impl Project {
                     Some(s @ ("popup" | "event" | "off")) => self.config.update = s.to_string(),
                     _ => self.err("pragma.json", line_of("update"), 1, "app/pragma-json", "\"update\" must be \"popup\", \"event\" or \"off\""),
                 },
+                "csp" => match crate::csp::config(val) {
+                    Ok(csp) => self.config.csp = csp,
+                    Err(message) => self.err("pragma.json", line_of("csp"), 1, "app/pragma-json", message),
+                },
                 "budgets" => {}
                 _ => {
                     let l = line_of(k);
-                    self.err("pragma.json", l, 1, "app/pragma-json", format!("unknown key \"{k}\" (use name, lang, webmcp, update)"));
+                    self.err("pragma.json", l, 1, "app/pragma-json", format!("unknown key \"{k}\" (use name, lang, webmcp, update, csp)"));
                 }
             }
         }

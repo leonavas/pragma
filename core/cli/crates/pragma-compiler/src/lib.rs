@@ -3,6 +3,7 @@ mod actions;
 mod bundle;
 mod chunks;
 mod compile;
+mod csp;
 mod deps;
 mod directive;
 mod expand;
@@ -1474,6 +1475,9 @@ fn emit_client(p: &Project, a: &Analysis, opts: &BuildOptions, public_assets: &m
             doc.push_str(kernel::URL_TEXT);
         }
         doc.push_str("\n</body>\n</html>\n");
+        if let Some(extra) = &p.config.csp {
+            csp::insert(&mut doc, extra);
+        }
         let html_url = format!("/{}.html", o.page.out_name);
         w.write_url(&html_url, doc.as_bytes(), prod);
 
