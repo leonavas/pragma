@@ -366,6 +366,8 @@ function refuseAction(request) {
   if (request.method !== 'POST') return null
   if (!sameOrigin(request)) return fail('Cross-origin action requests are not allowed', 403)
   const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  // The custom header forces a CORS preflight, which a multipart form skips.
+  if (type === 'multipart/form-data' && request.headers.has('x-pragma-action')) return null
   if (type !== 'application/json') return fail('Action requests must send Content-Type: application/json', 415)
   return null
 }
