@@ -3,6 +3,7 @@ import { createLogger, flush, fromClient, messageOf, minSeverity, newSpanId, new
 import { createPlatform } from './platform.js'
 import { createCookies } from './cookies.js'
 import { HttpError, Redirect } from './http.js'
+import { readInput } from './input.js'
 import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRoute, pageUrl, sortRoutes } from '../contract.js'
 
 const OTEL_MAX_BYTES = 256 * 1024
@@ -382,15 +383,8 @@ async function action(m, name, event, skewed) {
   if (!actions || !Object.hasOwn(actions, decoded) || typeof actions[decoded] !== 'function') {
     return skewed ? stale() : fail(`Unknown action: ${decoded}`, 404)
   }
-  let input = null
-  const text = await request.text()
-  if (text) {
-    try {
-      input = JSON.parse(text)
-    } catch {
-      return fail('Action body is not valid JSON', 400)
-    }
-  }
+  const { inputs } = m.route.server
+  const input = await readInput(request, inputs && Object.hasOwn(inputs, decoded) ? inputs[decoded] : null)
   const result = await actions[decoded]({ ...event, input })
   return result instanceof Response ? result : json(result ?? null)
 }

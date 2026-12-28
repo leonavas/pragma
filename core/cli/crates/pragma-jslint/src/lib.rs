@@ -5,6 +5,7 @@ use oxc_span::SourceType;
 use pragma_diag::Diagnostic;
 use std::path::Path;
 
+pub mod inputs;
 pub mod legacy;
 mod lint;
 mod module;
@@ -13,7 +14,7 @@ mod specifier;
 mod undefined;
 
 pub use lint::{RULE_IMPORT, RULE_NAME, RULE_PACKAGE, SHORT_OK, lint};
-pub use module::{Imported, action_calls, action_names, alias_package_imports, exported_names, imported_bindings, minify_with_imports, package_alias, string_literals};
+pub use module::{Imported, action_names, alias_package_imports, exported_names, imported_bindings, minify_with_imports, package_alias, string_literals};
 pub use specifier::{is_node_builtin, is_package, is_workers_module, node_builtin_message, package_name, workers_module_message};
 
 type Finding = (u32, &'static str, String);

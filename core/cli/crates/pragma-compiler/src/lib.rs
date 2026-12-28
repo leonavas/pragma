@@ -11,6 +11,7 @@ mod explain;
 mod hash;
 mod html;
 mod img;
+mod inputs;
 mod js;
 mod kernel;
 mod links;
@@ -457,7 +458,7 @@ fn check_endpoints(p: &Project, sources: &HashMap<PathBuf, String>) -> Vec<Diagn
         let names = pragma_jslint::exported_names(src);
         let stem = e.file.file_name().map_or(String::new(), |n| n.to_string_lossy().trim_end_matches(".server.js").to_string());
         for name in &names {
-            if ["load", "actions", "ssr"].contains(&name.as_str()) {
+            if ["load", "actions", "inputs", "ssr"].contains(&name.as_str()) {
                 out.push(Diagnostic::error(&e.file, 1, 1, "app/endpoint", format!("`{name}` needs a page: add {stem}.html next to this file; an endpoint without a page exports only GET, POST, PUT, PATCH or DELETE")));
             } else if !METHODS.contains(&name.as_str()) {
                 out.push(Diagnostic::error(&e.file, 1, 1, "app/endpoint", format!("an endpoint exports only HTTP method handlers; move `{name}` to a private helper such as _{stem}.server.js")));
@@ -857,6 +858,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
     let mut shared_classes: BTreeSet<String> = BTreeSet::new();
     let all_pages: Vec<(&Page, bool)> = p.pages.iter().map(|pg| (pg, false)).chain(p.not_found.iter().chain(&p.error_page).map(|pg| (pg, true))).collect();
     let mut missing_actions = actions::Missing::default();
+    let mut input_checks = inputs::Checks::default();
     let mut manifests = pwa::Manifests::default();
     for (page, special) in all_pages {
         let (mut exp, d) = expand::Expander::new(p, &scripts, &owned).page(page);
@@ -872,7 +874,9 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         manifests.page(p, &exp.head, diags);
         if !special {
             let modules = page.module.iter().chain(exp.components.values().filter_map(|c| c.module.as_ref()));
-            missing_actions.page(page, modules, &action_calls, &sources);
+            let modules: Vec<&PathBuf> = modules.collect();
+            missing_actions.page(page, modules.iter().copied(), &action_calls, &sources);
+            input_checks.page(p, page, &modules, &exp.body, &action_calls, &sources);
         }
         if p.config.webmcp {
             diags.extend(webmcp::check(&p.files, &exp.body));
@@ -972,6 +976,7 @@ fn analyze<'p>(p: &'p Project, assets: &mut PublicAssets, w: &mut Writer, prod: 
         outs.push(PageOut { page, exp, loader, ssr, server_only, url_text, stores: sc.stores, page_classes, special, overlays, bodies, scan, frame, described });
     }
     diags.extend(missing_actions.diags());
+    diags.extend(input_checks.diags());
     Analysis { sources, theme_src, comp_css, page_css, classes, outs, shared_classes }
 }
 

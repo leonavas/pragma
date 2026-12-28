@@ -1,10 +1,10 @@
 use crate::{LineIndex, parse, parse_valid, static_specifier, syntax_errors};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral, TemplateLiteral};
+use oxc_ast::ast::{Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration, ImportExpression, ObjectPropertyKind, Program, PropertyKey, Statement, StringLiteral, TemplateLiteral};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use oxc_syntax::module_record::{ExportExportName, ExportImportName, ImportImportName};
 
 pub fn exported_names(source: &str) -> Vec<String> {
@@ -229,40 +229,6 @@ fn dynamic_imports(program: &Program) -> Vec<(Span, String)> {
     let mut found = Found(Vec::new());
     found.visit_program(program);
     found.0
-}
-
-pub fn action_calls(source: &str) -> Vec<(String, u32)> {
-    struct Found<'s> {
-        locals: Vec<&'s str>,
-        out: Vec<(String, u32)>,
-    }
-    impl<'a> Visit<'a> for Found<'_> {
-        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-            if let Expression::Identifier(id) = &it.callee
-                && self.locals.contains(&id.name.as_str())
-                && let Some(arg) = it.arguments.first().and_then(|a| a.as_expression())
-                && let Some(name) = static_specifier(arg)
-            {
-                self.out.push((name.to_string(), arg.span().start));
-            }
-            walk::walk_call_expression(self, it);
-        }
-    }
-    let allocator = Allocator::default();
-    let Some(ret) = parse_valid(&allocator, source) else { return Vec::new() };
-    let locals = ret
-        .module_record
-        .import_entries
-        .iter()
-        .filter(|e| e.module_request.name == "pragma" && matches!(&e.import_name, ImportImportName::Name(n) if n.name == "call" || n.name == "stream"))
-        .map(|e| e.local_name.name.as_str())
-        .collect::<Vec<_>>();
-    if locals.is_empty() {
-        return Vec::new();
-    }
-    let mut found = Found { locals, out: Vec::new() };
-    found.visit_program(&ret.program);
-    found.out
 }
 
 pub fn action_names(source: &str) -> Option<Vec<String>> {
