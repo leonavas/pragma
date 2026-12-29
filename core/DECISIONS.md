@@ -286,6 +286,9 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   `/_action//admin/x` reached `/admin` with `url.pathname.startsWith('/admin')` false. Rejected: a redirect
   to the canonical path (a proxy that encodes again would loop). The Node static server refuses an
   encoded separator for the same reason (`/assets/..%2Fadmin`).
+- **[firm v0]** (2026-12-29) An error that is not `error()` answers `Internal error`; the message goes to the log,
+  and to the browser only with `PRAGMA_DEV` (set by `pragma dev`). *Why:* driver messages carry SQL,
+  hosts and paths.
 - **[firm v0]** (2026-12-29) The Node adapter listens on loopback and refuses an unknown `Host` without
   `PRAGMA_ORIGIN`. *Why:* an app that builds a link from `url` (password reset) sent it to the host the
   attacker wrote.

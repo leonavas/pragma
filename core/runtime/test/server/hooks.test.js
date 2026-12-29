@@ -36,7 +36,7 @@ function app({ middleware, server = {}, endpoint } = {}) {
 }
 
 const POST = { method: 'POST', headers: { 'content-type': 'application/json' } }
-const call = (handler, path, init, ctx) => handler.fetch(new Request('http://app.test' + path, init), { ASSETS }, ctx)
+const call = (handler, path, init, ctx, env) => handler.fetch(new Request('http://app.test' + path, init), { ASSETS, ...env }, ctx)
 
 test('redirect() and error() validate their arguments and throw', () => {
   assert.throws(() => redirect(303, '/login'), (e) => e.status === 303 && e.location === '/login')
@@ -99,7 +99,7 @@ test('load gets cookies, locals, url, setHeaders; cookies and headers reach the 
 test('setHeaders rejects set-cookie', async (t) => {
   quiet(t)
   const handler = app({ server: { load: ({ setHeaders }) => setHeaders({ 'Set-Cookie': 'a=1' }) } })
-  const res = await call(handler, '/_data/account')
+  const res = await call(handler, '/_data/account', undefined, undefined, { PRAGMA_DEV: '1' })
   assert.equal(res.status, 500)
   assert.match((await res.json()).error.message, /use cookies.set/)
 })
@@ -294,7 +294,7 @@ test('endpoint: non-Response return is a 500 that names the file and the fix', a
   const lines = []
   t.mock.method(console, 'log', (line) => lines.push(JSON.parse(line)))
   const handler = app({ endpoint: { GET: () => ({ products: [] }) } })
-  const res = await call(handler, '/files/x')
+  const res = await call(handler, '/files/x', undefined, undefined, { PRAGMA_DEV: '1' })
   assert.equal(res.status, 500)
   assert.match((await res.json()).error.message, /routes\/files\/\[name\]\.server\.js: GET returned object; an endpoint must return a Response/)
 })

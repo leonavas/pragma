@@ -404,7 +404,7 @@ An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (n
 
 ## Rules
 
-- Throwing in `load` sets `page.error` and returns HTTP 500. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
+- Throwing in `load` sets `page.error` and returns HTTP 500. The browser gets `Internal error` and the log gets the real message (`pragma dev` shows it in both). For text that the user must read, use `error(status, 'message')`, also in actions and endpoints. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
 - Put every write and every secret-using operation in a server action. Update `data` or a `let` after the call.
 - Read `data` inside functions only (`js/top-level-data`). Without `ssr`, `data` is undefined until `load` finishes.
 - Load data from `fetch` with secrets from `env`, a database via `env`, or `import products from './_products.json' with { type: 'json' }`.

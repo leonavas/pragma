@@ -10,6 +10,7 @@ import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRou
 const OTEL_MAX_BYTES = 256 * 1024
 const WELL_KNOWN = '/.well-known/'
 const MARKDOWN_CACHE_SIZE = 1000
+const INTERNAL = 'Internal error'
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -40,6 +41,8 @@ function canonicalSegment(segment) {
 
 // Routes match decoded segments, so `//admin`, `/%61dmin` and `/admin/` are all `/admin`: a path check in the app must see that one spelling.
 const canonicalPath = (path) => '/' + segments(path).map(canonicalSegment).join('/')
+
+const publicMessage = (err, env) => (env.PRAGMA_DEV ? messageOf(err) : INTERNAL)
 
 export function prefersMarkdown(accept) {
   let markdown = 0
@@ -311,10 +314,9 @@ export function createHandler({ routes, middleware, service, layout, error: erro
           }
           return (await errorPage({ ...err.body, status: err.status })) ?? plain(bodyFor(request, err.body.message), err.status)
         }
-        const message = messageOf(err)
-        log.error(message, err)
-        if (jsonError) return fail(message, 500)
-        return (await errorPage({ message: 'Internal error', status: 500 })) ?? plain('Internal error', 500)
+        log.error(messageOf(err), err)
+        if (jsonError) return fail(publicMessage(err, env), 500)
+        return (await errorPage({ message: INTERNAL, status: 500 })) ?? plain(INTERNAL, 500)
       }
 
       const resolve = () => dispatch().catch(failure)
@@ -508,9 +510,8 @@ async function page(m, event, layout) {
       payload = { error: { ...err.body, status: err.status } }
       status = err.status
     } else {
-      const message = messageOf(err)
-      log.error(message, err)
-      payload = { error: { message, status: 500 } }
+      log.error(messageOf(err), err)
+      payload = { error: { message: publicMessage(err, event.env), status: 500 } }
       status = 500
     }
     body = undefined

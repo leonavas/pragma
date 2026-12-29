@@ -1,3 +1,4 @@
+import { error } from 'pragma/server'
 import { findProduct } from './_catalog.server.js'
 
 const likes = new Map()
@@ -9,7 +10,7 @@ export async function load({ params }) {
 
 export const actions = {
   async like({ params, log }) {
-    if (!findProduct(params.id)) throw new Error('Product not found.')
+    if (!findProduct(params.id)) error(404, 'Product not found.')
     const total = (likes.get(params.id) ?? 0) + 1
     likes.set(params.id, total)
     log.info('product liked', { 'product.id': params.id, 'product.likes': total })

@@ -50,7 +50,10 @@ impl Node {
             Err(e) => return eprintln!("{} no free port for node: {e}", report::err().red("error")),
         };
         let mut cmd = Command::new("node");
-        cmd.env_remove("PRAGMA_ORIGIN").env("PRAGMA_HOST", "127.0.0.1");
+        cmd.env_remove("PRAGMA_ORIGIN").env_remove("PRAGMA_DEV").env("PRAGMA_HOST", "127.0.0.1");
+        if self.dev {
+            cmd.env("PRAGMA_DEV", "1");
+        }
         if self.exposed && std::env::var_os("PRAGMA_ALLOWED_HOSTS").is_none() {
             cmd.env("PRAGMA_ALLOWED_HOSTS", "*");
         }

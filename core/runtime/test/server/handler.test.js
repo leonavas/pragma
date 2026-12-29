@@ -92,7 +92,7 @@ test('GET /_data error: 500, {error} and ERROR log with exception.*', async (t) 
   const lines = capture(t)
   const res = await get('/_data/shop/broken')
   assert.equal(res.status, 500)
-  assert.deepEqual(await res.json(), { error: { message: 'database down' } })
+  assert.deepEqual(await res.json(), { error: { message: 'Internal error' } })
   const err = lines.find((l) => l.severityText === 'ERROR' && l.attributes['exception.type'])
   assert.equal(err.severityNumber, 17)
   assert.equal(err.attributes['exception.type'], 'TypeError')
@@ -129,7 +129,7 @@ test('/_action: unknown 404, invalid JSON 400, GET 405, error 500', async (t) =>
   assert.equal((await get('/_action/shop/7/save')).status, 405)
   const res = await post('/_action/shop/7/fail', '{}')
   assert.equal(res.status, 500)
-  assert.deepEqual(await res.json(), { error: { message: 'it failed' } })
+  assert.deepEqual(await res.json(), { error: { message: 'Internal error' } })
 })
 
 test('/_action refuses cross-site requests with 403', async (t) => {
@@ -222,7 +222,7 @@ test('SSR with load error: 500, shell intact and pragma-data with error', async 
   assert.equal(res.status, 500)
   const html = await res.text()
   assert.ok(html.includes('<main data-page class="p-4"><!--p:if t0 page.loading--><!--p:else t0--></main>'))
-  assert.ok(html.includes('<script type="application/json" id="pragma-data">{"error":{"message":"no post","status":500}}</script>'))
+  assert.ok(html.includes('<script type="application/json" id="pragma-data">{"error":{"message":"Internal error","status":500}}</script>'))
   assert.ok(lines.some((l) => l.severityText === 'ERROR' && l.attributes['exception.message'] === 'no post'))
 })
 
