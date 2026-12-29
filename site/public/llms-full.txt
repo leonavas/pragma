@@ -53,7 +53,7 @@ pragma upgrade
 - [Components](https://pragma.leonavas.com/docs/components.md): components, props, slots
 - [State: script, actions, derived values, stores](https://pragma.leonavas.com/docs/state.md): script: state, actions, derived values, mount, stores
 - [Routes and router](https://pragma.leonavas.com/docs/routes.md): pages, links, params, query, layouts (including nested), head tags
-- [Data: load, server actions, skeleton, SSR, middleware, endpoints](https://pragma.leonavas.com/docs/data.md): load, server actions, skeleton, SSR
+- [Data: load, server actions, skeleton, SSR, middleware, endpoints](https://pragma.leonavas.com/docs/data.md): load, server actions, inputs, uploads, skeleton, SSR, middleware, Worker events
 - [Overlays: modal, alert, dropdown](https://pragma.leonavas.com/docs/overlays.md): modal, alert, dropdown
 - [Forms: values, select and styled select](https://pragma.leonavas.com/docs/forms.md): select, styled select (c-select), form values
 - [CSS](https://pragma.leonavas.com/docs/css.md): styles and theme
@@ -61,6 +61,7 @@ pragma upgrade
 - [WebMCP: forms are agent tools](https://pragma.leonavas.com/docs/webmcp.md): forms as WebMCP tools, markdown for agents
 - [npm packages](https://pragma.leonavas.com/docs/packages.md): npm packages: when and which
 - [Performance](https://pragma.leonavas.com/docs/performance.md): performance defaults and the size report
+- [Tests: pragma test](https://pragma.leonavas.com/docs/testing.md): pragma test: load, actions and endpoints without a browser
 - [Logs](https://pragma.leonavas.com/docs/logs.md): OpenTelemetry logs
 - [Deploys: tabs opened before a deploy](https://pragma.leonavas.com/docs/deploys.md): tabs open during a deploy: reload, replay, update notice
 - [pragma CLI](https://pragma.leonavas.com/docs/cli.md): commands, self-update, upgrade, check rules, deploy
@@ -115,6 +116,7 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 - Reuse existing components before creating new ones.
 - Build overlays only with `c-modal`, `c-alert`, and `c-dropdown`.
 - Use a native `<select>` by default. Use `c-select` for a styled list. Do not style `<select>` with `appearance` (`forms.md`).
+- Declare `export const inputs` for every action that reads `input`, and send forms with `call('name', event.target)` (`data.md`).
 - Load data with `load` in `.server.js` and render a skeleton.
 - Put auth in `routes/_middleware.server.js`. Use `redirect` and `error` from `'pragma/server'`. Use endpoints (`.server.js` without `.html`) only for files, streams, webhooks, and WebSockets (`data.md`).
 - Use utilities from `classes.md`. Create a custom class only when a combination repeats 3+ times. Do not use inline `style`.
@@ -139,6 +141,10 @@ A page or component is one `.html` file: optional `<script>`, optional `<style>`
 | `<script>`: state, actions, derived values, `mount`, stores | `state.md` |
 | `load`, server actions, skeleton, SSR, `call`/`stream` errors and redirects | `data.md` |
 | Cookies, redirects, errors, middleware (auth), endpoints, streaming | `data.md` |
+| Action inputs (validation), file upload | `data.md` |
+| Cron, e-mail, queues, Durable Objects | `data.md` (Worker events) |
+| Security headers, CSP | `data.md`, `structure.md` |
+| Tests of `load`, actions and endpoints | `testing.md` |
 | Modal, alert, dropdown | `overlays.md` |
 | Select, styled select (`c-select`), form values | `forms.md` |
 | Styles, theme | `css.md`, `classes.md` |
@@ -168,11 +174,12 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
   pragma.json              { "name": "app", "lang": "en", "webmcp": true }
   package.json             optional: npm packages in dependencies (packages.md)
   routes/
-    _layout.html  _404.html
+    _layout.html  _404.html  _error.html (optional)
     index.html             page / (optional <script> and <style> at top)
     index.js               optional page script file instead of <script>
     index.server.js        optional server data and actions
     _middleware.server.js  optional; runs before every request
+    _worker.server.js      optional; cron, email, queues, Durable Objects
     files/
       [name].server.js     endpoint /files/:name (no .html; returns a Response)
     shop/
@@ -186,6 +193,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
     state/<name>.js        stores (access through `shared`, never import)
     theme.css              tokens and global custom classes
   utils/                   pure functions
+  tests/                   optional; <name>.test.js for `pragma test`
   public/                  static files (images, fonts, robots.txt, <page>.md for agents); files that CSS url(/…) or a static <img>/<source>/<video> names also get a hashed /assets/ copy
   .pragma/                 framework (runtime, docs and the pragma skill SKILL.md, base.css, version); do not edit
 ```
@@ -196,6 +204,14 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 - `lang` sets `<html lang>` (default `"en"`).
 - `webmcp` (default `true`) turns every `<form>` into an agent tool and enables `webmcp/*` rules (`webmcp.md`).
 - `update` (default `"popup"`): what a tab shows when a deploy leaves it unable to continue: `"popup"`, `"event"` (the app shows its own) or `"off"` (`deploys.md`).
+
+- `csp` (default off): `true` adds a Content Security Policy to every page: only the app's own scripts, styles, fonts and requests. The build adds the hash of each inline script it writes. Give an object to allow other origins:
+
+```json
+{ "name": "shop", "csp": { "script-src": ["https://js.stripe.com"], "frame-src": ["https://js.stripe.com"], "connect-src": ["https://api.example.com"] } }
+```
+
+Open each page with the browser console after you turn it on: a blocked origin shows there.
 
 ## `.pragma/` versioning
 
@@ -213,6 +229,9 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 | Nested layout | `routes/<folder>/_layout.html` |
 | Server-only helper or JSON | `routes/<folder>/_name.server.js`, `_name.json` |
 | Middleware (auth, headers) | `routes/_middleware.server.js` |
+| Cron, e-mail, queue, Durable Object | `routes/_worker.server.js` |
+| Page for a failed request (403, 500) | `routes/_error.html` |
+| Test | `tests/<name>.test.js` |
 | Endpoint (file, stream, webhook, WebSocket) | `routes/<path>.server.js` without `.html` |
 | Route-local component | `routes/<folder>/_components/<name>/` |
 | Shared component | `lib/components/<name>/` |
@@ -223,7 +242,7 @@ The folder structure is fixed. Do not create other top-level folders. Do not edi
 
 ## Rules
 
-- A leading `_` makes a file or folder private (not a route). Only `_layout.html`, `_404.html`, and `routes/_middleware.server.js` are special.
+- A leading `_` makes a file or folder private (not a route). Only `_layout.html`, `_404.html`, `_error.html`, `routes/_middleware.server.js` and `routes/_worker.server.js` are special.
 - Put at most one `<script>` and one `<style>` at the top level of a page or component `.html` (never in layouts). Or use `.js`/`.css` with the same base name, not both.
 - Do not create `src/`, `pages/`, `styles/`, or `helpers/`.
 - Put CSS in a component or page `<style>`, a component `.css`, or `lib/theme.css`.
@@ -823,6 +842,7 @@ export async function load({ locals }) {
 - Before the first answer, `layout` is `null`; with `ssr`, the value comes in the page.
 - Actions that change it (sign in, sign out, edit the profile) need nothing extra: `layout` updates after them.
 - `routes/_404.html` renders unknown routes. It has no `.server.js`.
+- `routes/_error.html` (optional) renders a full page that failed with another status: an error in the middleware, `error(403, …)`. It reads `page.error.status` and `page.error.message`; an unexpected error shows `Internal error`, never its own message. It has no `.server.js`. An SSR page whose `load` fails still shows itself, with `page.error`.
 
 ## Nested layouts
 
@@ -961,9 +981,11 @@ Source: https://pragma.leonavas.com/docs/data.md
 |---|---|---|
 | `x.server.js` | `load(context)` | Return value becomes `data` in HTML and page `<script>`. |
 | `x.server.js` | `actions.name({ input, ...context })` | Invoked via `call('name', input)` or `stream('name', input)` from `'pragma'`. |
+| `x.server.js` | `inputs.name` | What the action accepts. The server refuses anything else (see Action inputs). |
 | `x.server.js` | `ssr = true` | Renders `data` into the first HTML (SEO, link previews, LCP). |
 | `x.server.js` without `x.html` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Endpoint: returns a `Response` (files, streams, webhooks, WebSockets). |
 | `routes/_middleware.server.js` | `handle({ ...context, next })` | Runs before every request. |
+| `routes/_worker.server.js` | `scheduled`, `email`, `queue`, classes | Cron, e-mail, queues, Durable Objects (see Worker events). |
 | `_name.server.js` | helpers | Private to the folder; imported only by `.server.js` files. |
 
 `routes/shop/[id].server.js`:
@@ -1011,12 +1033,104 @@ export const actions = {
 - `data` is reactive: assigning `data.product.likes` updates the page.
 - `call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it (`js/unknown-action`).
 
-## Action requests: same origin, JSON only
+## Action inputs
+
+`export const inputs` declares the input of each action, with the names of the HTML constraint attributes. The server checks it before the action runs, so the action does not check types by hand.
+
+`routes/book/index.server.js`:
+```js
+export const inputs = {
+  book: {
+    day: { type: 'date', required: true },
+    seats: { type: 'number', min: 1, max: 8, step: 1, required: true },
+    note: { maxlength: 500 },
+    photo: { type: 'file', accept: 'image/*', maxsize: 5_000_000 },
+  },
+}
+
+export const actions = {
+  async book({ input, db }) {
+    return db.get('INSERT INTO bookings (day, seats) VALUES (?, ?) RETURNING id', input.day, input.seats)
+  },
+}
+```
+
+`routes/book/index.html`:
+```html
+<script>
+  import { call } from 'pragma'
+
+  let problems = {}
+
+  async function book(event) {
+    try {
+      await call('book', event.target)
+    } catch (failure) {
+      problems = failure.body?.fields ?? {}
+    }
+  }
+</script>
+<form toolname="book_table" tooldescription="Book a table for a given day" @submit="book">
+  <label>Day <input name="day" type="date" required></label>
+  <label>Seats <input name="seats" type="number" min="1" max="8" required></label>
+  <button>Book</button>
+</form>
+```
+
+| Rule | Applies to |
+|---|---|
+| `type` | `text` (default), `email`, `url`, `date`, `time`, `datetime-local`, `number`, `checkbox`, `file`, `object`. |
+| `required: true` | Any field. A field is optional without it. A required `checkbox` must be checked. |
+| `min`, `max` | Numbers and dates. `step: 1` accepts only whole numbers. |
+| `minlength`, `maxlength`, `pattern` | Text. `pattern` must match the whole value. |
+| `options: ['a', 'b']` | The value must be in the list. |
+| `multiple: true` | The value is an array, at most 100 items (10 files). `multiple: 5` sets the limit. |
+| `accept`, `maxsize` | Files. `maxsize` is in bytes (default 10 MB). |
+| `fields: { … }` | The fields of an `object`. Without it, any object passes. |
+
+- `call('book', event.target)` sends the fields of the form: a number field arrives as a number, a checkbox as a boolean. A plain object works too.
+- An optional field without a value is not in `input` (`[]` with `multiple`, `false` for a `checkbox`, `''` for an empty text field). A field that is not declared is dropped.
+- Wrong input answers 422. `call` throws an `ActionError` with `body.fields`: the path of each wrong field and the rule it breaks (`{ seats: 'max', 'items.0.id': 'required' }`; `type` when the value has another type). Write the text for the user in the page.
+- `pragma check` compares the contract with each `call()` and with the fields of the form it sends (`js/action-input`).
+- The JSON of an action can have up to 10 MB; a larger body answers 413. Send files in a `file` field.
+- An action without `inputs` gets the JSON as the client sent it. Declare `inputs` for every action that reads `input`.
+- The contract checks the shape. Check permissions and what is in the database in the action.
+
+## File upload
+
+Declare a field with `type: 'file'` and send the form, or an object with a `File`. The action receives a `File`:
+
+```js
+async function attach(event) {
+  const [photo] = event.target.files
+  await call('attach', { photo }, { progress: ratio => { sent = ratio } })
+}
+```
+
+```js
+export const inputs = { attach: { photo: { type: 'file', accept: 'image/*', required: true } } }
+
+export const actions = {
+  async attach({ input, files }) {
+    const key = crypto.randomUUID()
+    await files.put(key, input.photo.stream(), { httpMetadata: { contentType: input.photo.type } })
+    return { key }
+  },
+}
+```
+
+- `call(name, input, { signal, progress })`: `signal` cancels the request, `progress` receives a number from 0 to 1.
+- Do not send files as base64 and do not write an endpoint for them. An endpoint has no CSRF protection.
+- An action with no `file` field refuses files (415). Files over the declared total answer 413.
+- `accept` compares the type and the name that the browser sends. Do not trust them as proof of the content.
+- The Worker keeps the files of a request in memory (128 MB for the isolate). For larger files, sign an R2 upload URL in an action.
+
+## Action requests: same origin, JSON or declared files
 
 `POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
 
 - 403: `Sec-Fetch-Site` is `cross-site` or `same-site` (`same-origin` and `none` pass). Without that header: an `Origin` whose host is not the request host, so a proxy must keep `Host` (nginx `proxy_set_header Host $host;`).
-- 415: `Content-Type` is not `application/json`. A raw client must send it: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- 415: `Content-Type` is not `application/json`, or `multipart/form-data` from `call` (it sends the header `x-pragma-action`, which another site cannot send without a preflight). A raw client must send it: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
 - A request without both headers (curl, scripts, agents) passes. Authenticate it in middleware or in the action.
 - Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
 
@@ -1058,7 +1172,7 @@ export async function load({ locals, params }) {
 | Request | `redirect` | `error` |
 |---|---|---|
 | Page load (`/_data`) or `call()` (`/_action`) | HTTP 200 `{"redirect":{"status":303,"location":"/x"}}`; the browser navigates. | Its status with `{"error": body}`; `page.error` or `call()` throws. |
-| Full page (SSR or prebuilt page behind middleware) | Real 30x with `Location`. | SSR page: its status with `page.error`. Otherwise 404 serves `_404.html`, other statuses a plain text response. |
+| Full page (SSR or prebuilt page behind middleware) | Real 30x with `Location`. | SSR page: its status with `page.error`. Otherwise 404 serves `_404.html`, other statuses `_error.html`, or plain text without it (`routes.md`). |
 | Endpoint | Real 30x with `Location`. | Its status with `{"error": body}`. |
 
 ## Middleware
@@ -1079,8 +1193,42 @@ export async function handle({ url, cookies, locals, env, next }) {
 ```
 
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
-- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
+- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`, in one spelling: `//admin`, `/%61dmin` and `/admin/` all arrive as `/admin`. A `%2F` inside a segment stays `%2F`.
+- Do not check `request.url`: it is the address as the client wrote it.
 - A redirect also works for client navigation: the address bar shows `/login`.
+
+## Security headers
+
+Every response has `x-content-type-options: nosniff`. HTML also has `referrer-policy: strict-origin-when-cross-origin` and `x-frame-options: SAMEORIGIN`. A header that the middleware sets wins. To let another site show the app in a frame, set `content-security-policy: frame-ancestors https://other.example` in the middleware: `x-frame-options` is then not sent. An endpoint gets only `nosniff`. An app with no server code (`dist/client/` on a static host) sends the headers of its host.
+
+`"csp"` in `pragma.json` turns on a Content Security Policy (`structure.md`).
+
+## Worker events
+
+`routes/_worker.server.js` holds what Cloudflare calls without a page: cron, e-mail, queues and classes. Do not write a `worker.js` around `dist/`.
+
+```js
+import { DurableObject } from 'cloudflare:workers'
+
+export class Room extends DurableObject {}
+
+export async function scheduled({ cron, db, log }) {
+  await db.run('DELETE FROM sessions WHERE expires_at < unixepoch()')
+  log.info('sessions purged', { cron })
+}
+```
+
+| Export | Receives, with `env`, `db`, `kv`, `files`, `log`, `waitUntil` |
+|---|---|
+| `scheduled` | `cron`, `time` (a `Date`), `controller` |
+| `email` | `message` |
+| `queue` | `batch` |
+| A class | Durable Object, `WorkerEntrypoint` or Workflow, exported by name |
+
+- An error is logged and thrown again, so Cloudflare marks the run as failed or sends the message again.
+- `fetch` is not allowed here: use pages, endpoints and the middleware.
+- Add the matching `triggers`, `queues`, `durable_objects` and `migrations` to the root `wrangler.jsonc` (`cli.md`).
+- They run only on Workers. Run one in `pragma test` (`testing.md`), or with `npx wrangler@4 dev --test-scheduled`.
 
 ## Endpoints
 
@@ -1234,7 +1382,7 @@ An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (n
 
 ## Rules
 
-- Throwing in `load` sets `page.error` and returns HTTP 500. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
+- Throwing in `load` sets `page.error` and returns HTTP 500. The browser gets `Internal error` and the log gets the real message (`pragma dev` shows it in both). For text that the user must read, use `error(status, 'message')`, also in actions and endpoints. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
 - Put every write and every secret-using operation in a server action. Update `data` or a `let` after the call.
 - Read `data` inside functions only (`js/top-level-data`). Without `ssr`, `data` is undefined until `load` finishes.
 - Load data from `fetch` with secrets from `env`, a database via `env`, or `import products from './_products.json' with { type: 'json' }`.
@@ -1337,7 +1485,7 @@ Source: https://pragma.leonavas.com/docs/forms.md
 
 # Forms: values, select and styled select
 
-Every `<form>` is a WebMCP tool (`webmcp.md`). Read values with `new FormData(event.target)` in `@submit`.
+Every `<form>` is a WebMCP tool (`webmcp.md`). To save it, send the form to an action: `call('book', event.target)` (`data.md`, Action inputs). To read values in the page, use `new FormData(event.target)` in `@submit`.
 
 ## Values from `:model`
 
@@ -2100,6 +2248,59 @@ Put the files in `public/` and write root paths, as for images.
 
 ---
 
+Source: https://pragma.leonavas.com/docs/testing.md
+
+# Tests: `pragma test`
+
+`pragma check` proves that the code follows the rules. `pragma test` proves that `load`, actions, endpoints, middleware and Worker events do what the user asked. Write tests only when the user asks for them.
+
+`tests/book.test.js`:
+```js
+import { assert, start, test } from 'pragma/test'
+
+test('books a table', async () => {
+  const app = await start()
+  const reply = await app.call('/book', 'book', { day: '2026-12-31', seats: 4 })
+  assert.equal(reply.result.id, 1)
+  const page = await app.load('/book')
+  assert.equal(page.data.bookings.length, 1)
+})
+
+test('refuses nine seats', async () => {
+  const app = await start()
+  const reply = await app.call('/book', 'book', { day: '2026-12-31', seats: 9 })
+  assert.equal(reply.status, 422)
+  assert.deepEqual(reply.error.fields, { seats: 'max' })
+})
+```
+
+- Test files are `tests/**/*.test.js`. `pragma test book` runs the files whose path contains `book`. `--json` prints `{ ok, passed, failed, skipped, failures }`, each failure with `name`, `file`, `line`, `message`, `expected` and `actual`.
+- The command builds the app, then runs each file in its own process with the Node test runner. It needs Node 22.15 or newer. Install nothing.
+- A request goes through the real server code: middleware, `inputs`, cookies, redirects, errors. No port, no browser.
+
+## `start({ env, origin })`
+
+Each `start()` gives an app with empty storage and its own cookies.
+
+| Member | Result |
+|---|---|
+| `load(path)` | `{ status, data, error, redirect }` |
+| `call(path, action, input)` | `{ status, result, error, redirect }`. `input` can hold `File` values. For an NDJSON action, `result` is the array of lines. |
+| `request(path, init)` | The `Response` of a page or an endpoint. Redirects are not followed. |
+| `cookies` | `get(name)`, `set(name, value)`, `delete(name)`. Cookies the app sets are sent with the next request. |
+| `env` | The bindings and variables the server receives. |
+| `scheduled({ cron, time })`, `email(message)`, `queue(bodies)` | Runs the event of `routes/_worker.server.js`. |
+
+- `error` and `redirect` are values, not exceptions. Work given to `waitUntil` ends before the call returns.
+- `DB` is an in-memory SQLite with the D1 interface. It runs `migrations/*.sql` in name order, or `schema.sql` when there is no `migrations/`. `KV` and `FILES` are in memory (no expiration, no ranges).
+- Give secrets, variables and other bindings in `env`: `start({ env: { API_KEY: 'test' } })`.
+- Replace calls to other services: `mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }))`.
+- `pragma/test` also exports `mock`, `before`, `after`, `beforeEach` and `afterEach`. `assert` is the strict `node:assert`.
+- Module state (a top-level `Map` in a `.server.js`) is shared by all the tests of one file.
+- A test can import pure functions from `utils/` and `.server.js` helpers.
+
+---
+
 Source: https://pragma.leonavas.com/docs/logs.md
 
 # Logs
@@ -2138,7 +2339,7 @@ async function save() {
 - Keep messages short and fixed. Put dynamic values in attributes (`order.id`, `exception.message`, `http.request.method`).
 - Do not duplicate automatic logs: unhandled errors, navigation, fetch failures, request spans, and `traceparent`.
 - In `pragma dev`, client `log.*` also prints to the browser console.
-- Client logs send to `POST /_otel` in batches: 2 s after the first record, at 50 records, and with `sendBeacon` when the tab hides. On static hosts returning 404 or 405, the client stops sending.
+- Client logs send to `POST /_otel` in batches: 2 s after the first record, at 50 records, and with `sendBeacon` when the tab hides. On static hosts returning 404 or 405, the client stops sending. The server accepts them only from its own origin, writes them with its own `service.name` and adds `pragma.source: client` to the resource.
 - `log.flush()` sends the queued client records now. Call it only when the page must not wait for the next batch (before `location.assign` to another site). The server `log` has no `flush`: its records go out at the end of each request.
 - Forbidden: `console.*`, logging inside loops or on every keystroke, and logging passwords, tokens, cookies, emails, or personal data.
 
@@ -2179,6 +2380,11 @@ a new chunk that still 404s, a 503. The kernel never trusts one reading:
 Carried across a reload: store, page and component state (a key that changed kind keeps its new
 default), changed form fields, focus and selection, scroll. The replay covers `submit`, `click`,
 `keydown` and `keyup`, within 90 s, only when the server provably ran nothing.
+
+Not carried: the value of a `type="password"` field or a field with `autocomplete` `current-password`,
+`new-password` or `one-time-code`, and the state its `:model` writes. While one of them has a value the
+event is not replayed: the person types it and submits again. Keep the `autocomplete` on a password
+field with a "show password" button, which changes its `type` to `text`.
 
 ## Update notice
 
@@ -2250,6 +2456,7 @@ Source: https://pragma.leonavas.com/docs/cli.md
 | `pragma build [--allow-outdated-core] [--json]` | Builds `dist/` and prints, per page, the first-load JS (`JS raw`, `JS gzip`, `JS br`: the route entry and the modules it preloads; `0` for a static route) and the `CSS gzip` size, marking CSS over 14 kB as render-blocking (information only, no limits; `performance.md`). `Fonts` is the size of the preloaded font files; over 100 kB the build prints a warning: ask the user before you change a font. Stops with `app/core-outdated` if `.pragma/` is older than the CLI (`--allow-outdated-core` overrides this). `--json` prints the report (`ok`, `warnings`, `pages` with the sizes above) to stdout instead; a failed build prints `{ ok: false, diagnostics }`. The JSON shape can change before 1.0. |
 | `pragma build --explain [route] [--json]` | Builds as above, then prints, for each route (or only `route`, e.g. `/shop/:id`), the construct that pulled in each runtime module and each first-load JS file with its gzip size and what it bundles. A route without JS prints `static (0 B)`. Use it to make a route lighter (`performance.md`, "Why a route loads JS"). |
 | `pragma serve [--port 3000] [--host 127.0.0.1]` | Serves `dist/` as in production. |
+| `pragma test [filter] [--json]` | Builds the app and runs `tests/**/*.test.js` against its server code (`testing.md`). |
 | `pragma upgrade` | Syncs `.pragma/` (runtime, docs, `base.css`, `version`) with the installed CLI version. Prints updated, added, or removed files. Outside `.pragma/`, it only creates the skill links and adds them to `.gitignore` (see below). |
 | `pragma self-update [version]` | Downloads the latest or specified `pragma` binary from GitHub Releases, verifies it with `SHA256SUMS.txt`, and replaces the executable. If the checksum is missing or wrong, it stops and does not change the binary. |
 
@@ -2274,7 +2481,7 @@ Fix the root cause; do not work around a rule.
 | `js/console` | Use `log.*` (`logs.md`). |
 | `js/jsdoc-types` | Remove TypeScript and JSDoc types. |
 | `js/import` | Import only project files, `.pragma/`, and `package.json` dependencies (`packages.md`). Pass a quoted specifier to `import()` (`import('./chart.js')`), never a variable or `${}`. |
-| `js/undefined-name` | In `.server.js` and `utils/`, a name that is not declared, imported or a runtime global (ES, Web, Workers: `fetch`, `Response`, `crypto`, `setTimeout`…). Import or declare it. Read secrets from `env` in the server context, not `process.env`. `typeof x` checks are allowed. |
+| `js/undefined-name` | In `.server.js` and `utils/`, a name that is not declared, imported or a runtime global (ES, Web, Workers: `fetch`, `Response`, `crypto`, `setTimeout`…). Import or declare it. Read secrets from `env` in the server context, not `process.env`. `typeof x` checks are allowed. A function given to `page.evaluate()` (Puppeteer) can use browser globals. |
 | `js/comment`, `html/comment`, `css/comment` | Delete the comment. Use clear names. |
 | `css/vendor-prefix` | Write the standard property (`backdrop-filter`, not `-webkit-backdrop-filter`). The build adds the prefixes the supported browsers need. |
 | `css/font-display` (warning) | Add `font-display: swap` (or `optional`) to every `@font-face` (`performance.md`). |
@@ -2290,6 +2497,7 @@ Fix the root cause; do not work around a rule.
 | `js/current-target` | Pass the element with `el` (`@click="move(event, el)"`): in a handler, `event.currentTarget` is the page root. |
 | `js/unread-state` | A store `let` changes but nothing reads it, so nothing re-renders (a counter that "forces" a render). Read the changed value itself through `shared`, or delete the `let`. |
 | `js/unknown-action` | `call('x')`/`stream('x')` runs action `x` of the current page's `.server.js`. A page or component script calls an action that a route showing it does not export (a component is checked on every route that uses it). Add `x` to `export const actions` of each route listed, or call it only from pages that have it (`data.md`). |
+| `js/action-input` (warning when only the native `required` is missing) | What `call('x', …)` or its form sends differs from `inputs.x` of the page's `.server.js`: a field the server drops, a required field that is not sent, a file on only one side. Make both sides equal (`data.md`, Action inputs). |
 | `js/dollar-in-script` | Write `x` in JS; `$x` is HTML only. |
 | `html/legacy-syntax`, `html/unknown-directive` | Use pragma syntax (`syntax.md`). Replace foreign attributes (`v-if`, `x-show`, `v-bind:href`, `on:click`, `*ngIf`, `[disabled]`, `className`) with pragma forms (`<if path>`, `:show`, `:href`, `@click`). |
 | `html/data-attribute` | Do not write `data-*` by hand. Use short forms (`{path}` instead of `data-text`), `:data-x="path"`, `.name="path"`, `aria-*`, or role/label/id. |
@@ -2317,6 +2525,8 @@ Fix the root cause; do not work around a rule.
 | `css/unmatched-selector` (warning) | A page or component selector matches no element its owner writes (slot content, child component markup). Wrap the outside part in `:global(…)` or move the style to the writer (`css.md`). |
 | `app/structure`, `app/route-conflict` | Follow structure and route rules (`structure.md`, `routes.md`). |
 | `app/layout-load` | `routes/_layout.server.js` exports only `load`, which returns what the layout shows (read it as `layout`) (`data.md`). |
+| `app/inputs` | `export const inputs` has an unknown rule or type, or names an action that does not exist (`data.md`, Action inputs). |
+| `app/worker` | `routes/_worker.server.js` exports only `scheduled`, `email`, `queue` and classes (`data.md`, Worker events). |
 | `app/endpoint`, `app/middleware` | An endpoint exports only `GET`/`POST`/`PUT`/`PATCH`/`DELETE`; the middleware exports `handle` (`data.md`). |
 | `app/endpoint-json` (warning) | An endpoint answers JSON. Use `load` and actions for page data (`data.md`). |
 | `app/package` | Follow package rules (`packages.md`). |
@@ -2355,7 +2565,7 @@ Every `<form>` is an agent tool (`webmcp.md`).
 |---|---|
 | `client/` | HTML per route and assets. |
 | `server/worker.js` + `wrangler.jsonc` | Cloudflare Workers (resolves param pages via manifest, serves `_404.html` with 404, and serves `/assets/*` as `immutable`). Emitted when the app has a `*.server.js` or a `public/**/*.md`. `run_worker_first` sends every request, also prebuilt pages, through the worker, so middleware runs for them. `html_handling: "drop-trailing-slash"` serves `/a/index.html` at `/a` (200, no redirect to `/a/`). |
-| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). Behind a TLS reverse proxy, set `PRAGMA_ORIGIN` (e.g. `https://app.example`): requests use that origin instead of `http://<Host>`. `pragma dev` and `pragma serve` ignore it. Emitted when the app has a `*.server.js`. |
+| `server/node.mjs` | Run `node dist/server/node.mjs` (reads `PORT`, default 3000). It listens on `127.0.0.1`; in a container set `PRAGMA_HOST=0.0.0.0`. In production set `PRAGMA_ORIGIN` to the public origin (e.g. `https://app.example`): requests use it instead of `http://<Host>`. Without it, only `localhost` and loopback addresses are accepted as `Host`, others answer 421. An app with more than one domain lists them in `PRAGMA_ALLOWED_HOSTS` (`a.example,b.example`; `*` accepts any, so do not build links from `url` then). `pragma dev` and `pragma serve` ignore `PRAGMA_HOST` and `PRAGMA_ORIGIN`, and accept any `Host` when `--host` is not a loopback address; a tunnel to them needs its host in `PRAGMA_ALLOWED_HOSTS`. Emitted when the app has a `*.server.js`. |
 
 Every server (`dev`, `serve`, Workers, Node) serves a GET/HEAD for `/assets/*`, `/_pragma/*`, `/.well-known/*` or a file copied from `public/` as a file before routes and middleware, so a root param route (`routes/[id]/`) never captures `/favicon.svg` or `/robots.txt`. A missing `/.well-known/*` file is a 404; it never matches a `[param]`.
 
@@ -2415,6 +2625,8 @@ Then deploy with `npx wrangler@4 deploy` (no `--config`).
 | SQL database (D1) | `npx wrangler@4 d1 create <db>`, then binding `DB`. | `db.get`, `db.all`, `db.run` |
 | Key-value store (KV) | `npx wrangler@4 kv namespace create <ns>`, then binding `KV`. | `kv.get`, `kv.put`, `kv.delete` |
 | File storage (R2) | `npx wrangler@4 r2 bucket create <bucket>`, then binding `FILES`. | `files.get`, `files.put`, `files.delete` |
+| Cron | `"triggers": { "crons": ["0 3 * * *"] }`, and `scheduled` in `routes/_worker.server.js` (`data.md`). | |
+| Durable Object | `durable_objects.bindings` and `migrations`, and the class in `routes/_worker.server.js`. | `env.NAME` |
 | Custom domain | `routes` with `custom_domain: true`. The zone must be in the same Cloudflare account. | |
 | Log export (OTLP) | `OTEL_*` in `vars`, headers with a token as a secret (`logs.md`). | |
 

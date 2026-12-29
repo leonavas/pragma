@@ -58,6 +58,7 @@ export async function load({ locals }) {
 - Before the first answer, `layout` is `null`; with `ssr`, the value comes in the page.
 - Actions that change it (sign in, sign out, edit the profile) need nothing extra: `layout` updates after them.
 - `routes/_404.html` renders unknown routes. It has no `.server.js`.
+- `routes/_error.html` (optional) renders a full page that failed with another status: an error in the middleware, `error(403, …)`. It reads `page.error.status` and `page.error.message`; an unexpected error shows `Internal error`, never its own message. It has no `.server.js`. An SSR page whose `load` fails still shows itself, with `page.error`.
 
 ## Nested layouts
 

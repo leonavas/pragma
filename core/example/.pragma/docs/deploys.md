@@ -32,6 +32,11 @@ Carried across a reload: store, page and component state (a key that changed kin
 default), changed form fields, focus and selection, scroll. The replay covers `submit`, `click`,
 `keydown` and `keyup`, within 90 s, only when the server provably ran nothing.
 
+Not carried: the value of a `type="password"` field or a field with `autocomplete` `current-password`,
+`new-password` or `one-time-code`, and the state its `:model` writes. While one of them has a value the
+event is not replayed: the person types it and submits again. Keep the `autocomplete` on a password
+field with a "show password" button, which changes its `type` to `text`.
+
 ## Update notice
 
 `pragma.json`:

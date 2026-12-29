@@ -4,9 +4,11 @@
 |---|---|---|
 | `x.server.js` | `load(context)` | Return value becomes `data` in HTML and page `<script>`. |
 | `x.server.js` | `actions.name({ input, ...context })` | Invoked via `call('name', input)` or `stream('name', input)` from `'pragma'`. |
+| `x.server.js` | `inputs.name` | What the action accepts. The server refuses anything else (see Action inputs). |
 | `x.server.js` | `ssr = true` | Renders `data` into the first HTML (SEO, link previews, LCP). |
 | `x.server.js` without `x.html` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Endpoint: returns a `Response` (files, streams, webhooks, WebSockets). |
 | `routes/_middleware.server.js` | `handle({ ...context, next })` | Runs before every request. |
+| `routes/_worker.server.js` | `scheduled`, `email`, `queue`, classes | Cron, e-mail, queues, Durable Objects (see Worker events). |
 | `_name.server.js` | helpers | Private to the folder; imported only by `.server.js` files. |
 
 `routes/shop/[id].server.js`:
@@ -54,12 +56,104 @@ export const actions = {
 - `data` is reactive: assigning `data.product.likes` updates the page.
 - `call` and `stream` run an action of the current page's `.server.js`. A component that calls `call('like')` needs `like` in the actions of every route that shows it (`js/unknown-action`).
 
-## Action requests: same origin, JSON only
+## Action inputs
+
+`export const inputs` declares the input of each action, with the names of the HTML constraint attributes. The server checks it before the action runs, so the action does not check types by hand.
+
+`routes/book/index.server.js`:
+```js
+export const inputs = {
+  book: {
+    day: { type: 'date', required: true },
+    seats: { type: 'number', min: 1, max: 8, step: 1, required: true },
+    note: { maxlength: 500 },
+    photo: { type: 'file', accept: 'image/*', maxsize: 5_000_000 },
+  },
+}
+
+export const actions = {
+  async book({ input, db }) {
+    return db.get('INSERT INTO bookings (day, seats) VALUES (?, ?) RETURNING id', input.day, input.seats)
+  },
+}
+```
+
+`routes/book/index.html`:
+```html
+<script>
+  import { call } from 'pragma'
+
+  let problems = {}
+
+  async function book(event) {
+    try {
+      await call('book', event.target)
+    } catch (failure) {
+      problems = failure.body?.fields ?? {}
+    }
+  }
+</script>
+<form toolname="book_table" tooldescription="Book a table for a given day" @submit="book">
+  <label>Day <input name="day" type="date" required></label>
+  <label>Seats <input name="seats" type="number" min="1" max="8" required></label>
+  <button>Book</button>
+</form>
+```
+
+| Rule | Applies to |
+|---|---|
+| `type` | `text` (default), `email`, `url`, `date`, `time`, `datetime-local`, `number`, `checkbox`, `file`, `object`. |
+| `required: true` | Any field. A field is optional without it. A required `checkbox` must be checked. |
+| `min`, `max` | Numbers and dates. `step: 1` accepts only whole numbers. |
+| `minlength`, `maxlength`, `pattern` | Text. `pattern` must match the whole value. |
+| `options: ['a', 'b']` | The value must be in the list. |
+| `multiple: true` | The value is an array, at most 100 items (10 files). `multiple: 5` sets the limit. |
+| `accept`, `maxsize` | Files. `maxsize` is in bytes (default 10 MB). |
+| `fields: { … }` | The fields of an `object`. Without it, any object passes. |
+
+- `call('book', event.target)` sends the fields of the form: a number field arrives as a number, a checkbox as a boolean. A plain object works too.
+- An optional field without a value is not in `input` (`[]` with `multiple`, `false` for a `checkbox`, `''` for an empty text field). A field that is not declared is dropped.
+- Wrong input answers 422. `call` throws an `ActionError` with `body.fields`: the path of each wrong field and the rule it breaks (`{ seats: 'max', 'items.0.id': 'required' }`; `type` when the value has another type). Write the text for the user in the page.
+- `pragma check` compares the contract with each `call()` and with the fields of the form it sends (`js/action-input`).
+- The JSON of an action can have up to 10 MB; a larger body answers 413. Send files in a `file` field.
+- An action without `inputs` gets the JSON as the client sent it. Declare `inputs` for every action that reads `input`.
+- The contract checks the shape. Check permissions and what is in the database in the action.
+
+## File upload
+
+Declare a field with `type: 'file'` and send the form, or an object with a `File`. The action receives a `File`:
+
+```js
+async function attach(event) {
+  const [photo] = event.target.files
+  await call('attach', { photo }, { progress: ratio => { sent = ratio } })
+}
+```
+
+```js
+export const inputs = { attach: { photo: { type: 'file', accept: 'image/*', required: true } } }
+
+export const actions = {
+  async attach({ input, files }) {
+    const key = crypto.randomUUID()
+    await files.put(key, input.photo.stream(), { httpMetadata: { contentType: input.photo.type } })
+    return { key }
+  },
+}
+```
+
+- `call(name, input, { signal, progress })`: `signal` cancels the request, `progress` receives a number from 0 to 1.
+- Do not send files as base64 and do not write an endpoint for them. An endpoint has no CSRF protection.
+- An action with no `file` field refuses files (415). Files over the declared total answer 413.
+- `accept` compares the type and the name that the browser sends. Do not trust them as proof of the content.
+- The Worker keeps the files of a request in memory (128 MB for the isolate). For larger files, sign an R2 upload URL in an action.
+
+## Action requests: same origin, JSON or declared files
 
 `POST /_action/...` (`call` and `stream`) is protected against CSRF with no config:
 
 - 403: `Sec-Fetch-Site` is `cross-site` or `same-site` (`same-origin` and `none` pass). Without that header: an `Origin` whose host is not the request host, so a proxy must keep `Host` (nginx `proxy_set_header Host $host;`).
-- 415: `Content-Type` is not `application/json`. A raw client must send it: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
+- 415: `Content-Type` is not `application/json`, or `multipart/form-data` from `call` (it sends the header `x-pragma-action`, which another site cannot send without a preflight). A raw client must send it: `curl -X POST -H 'content-type: application/json' -d '{"qty":2}' $URL/_action/shop/7/like`.
 - A request without both headers (curl, scripts, agents) passes. Authenticate it in middleware or in the action.
 - Endpoints are not checked: check `Origin` yourself in an endpoint that writes.
 
@@ -101,7 +195,7 @@ export async function load({ locals, params }) {
 | Request | `redirect` | `error` |
 |---|---|---|
 | Page load (`/_data`) or `call()` (`/_action`) | HTTP 200 `{"redirect":{"status":303,"location":"/x"}}`; the browser navigates. | Its status with `{"error": body}`; `page.error` or `call()` throws. |
-| Full page (SSR or prebuilt page behind middleware) | Real 30x with `Location`. | SSR page: its status with `page.error`. Otherwise 404 serves `_404.html`, other statuses a plain text response. |
+| Full page (SSR or prebuilt page behind middleware) | Real 30x with `Location`. | SSR page: its status with `page.error`. Otherwise 404 serves `_404.html`, other statuses `_error.html`, or plain text without it (`routes.md`). |
 | Endpoint | Real 30x with `Location`. | Its status with `{"error": body}`. |
 
 ## Middleware
@@ -122,8 +216,42 @@ export async function handle({ url, cookies, locals, env, next }) {
 ```
 
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
-- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
+- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`, in one spelling: `//admin`, `/%61dmin` and `/admin/` all arrive as `/admin`. A `%2F` inside a segment stays `%2F`.
+- Do not check `request.url`: it is the address as the client wrote it.
 - A redirect also works for client navigation: the address bar shows `/login`.
+
+## Security headers
+
+Every response has `x-content-type-options: nosniff`. HTML also has `referrer-policy: strict-origin-when-cross-origin` and `x-frame-options: SAMEORIGIN`. A header that the middleware sets wins. To let another site show the app in a frame, set `content-security-policy: frame-ancestors https://other.example` in the middleware: `x-frame-options` is then not sent. An endpoint gets only `nosniff`. An app with no server code (`dist/client/` on a static host) sends the headers of its host.
+
+`"csp"` in `pragma.json` turns on a Content Security Policy (`structure.md`).
+
+## Worker events
+
+`routes/_worker.server.js` holds what Cloudflare calls without a page: cron, e-mail, queues and classes. Do not write a `worker.js` around `dist/`.
+
+```js
+import { DurableObject } from 'cloudflare:workers'
+
+export class Room extends DurableObject {}
+
+export async function scheduled({ cron, db, log }) {
+  await db.run('DELETE FROM sessions WHERE expires_at < unixepoch()')
+  log.info('sessions purged', { cron })
+}
+```
+
+| Export | Receives, with `env`, `db`, `kv`, `files`, `log`, `waitUntil` |
+|---|---|
+| `scheduled` | `cron`, `time` (a `Date`), `controller` |
+| `email` | `message` |
+| `queue` | `batch` |
+| A class | Durable Object, `WorkerEntrypoint` or Workflow, exported by name |
+
+- An error is logged and thrown again, so Cloudflare marks the run as failed or sends the message again.
+- `fetch` is not allowed here: use pages, endpoints and the middleware.
+- Add the matching `triggers`, `queues`, `durable_objects` and `migrations` to the root `wrangler.jsonc` (`cli.md`).
+- They run only on Workers. Run one in `pragma test` (`testing.md`), or with `npx wrangler@4 dev --test-scheduled`.
 
 ## Endpoints
 
@@ -277,7 +405,7 @@ An `ssr` route that only reads `data`, `params`, `query`, `layout` and `page` (n
 
 ## Rules
 
-- Throwing in `load` sets `page.error` and returns HTTP 500. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
+- Throwing in `load` sets `page.error` and returns HTTP 500. The browser gets `Internal error` and the log gets the real message (`pragma dev` shows it in both). For text that the user must read, use `error(status, 'message')`, also in actions and endpoints. Use `error(404, 'message')` for another status, or return `{ product: null }` for not-found states.
 - Put every write and every secret-using operation in a server action. Update `data` or a `let` after the call.
 - Read `data` inside functions only (`js/top-level-data`). Without `ssr`, `data` is undefined until `load` finishes.
 - Load data from `fetch` with secrets from `env`, a database via `env`, or `import products from './_products.json' with { type: 'json' }`.

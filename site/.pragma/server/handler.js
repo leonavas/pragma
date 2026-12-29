@@ -3,11 +3,14 @@ import { createLogger, flush, fromClient, messageOf, minSeverity, newSpanId, new
 import { createPlatform } from './platform.js'
 import { createCookies } from './cookies.js'
 import { HttpError, Redirect } from './http.js'
+import { readBody, readInput } from './input.js'
+import { segments } from '../base.js'
 import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRoute, pageUrl, sortRoutes } from '../contract.js'
 
 const OTEL_MAX_BYTES = 256 * 1024
 const WELL_KNOWN = '/.well-known/'
 const MARKDOWN_CACHE_SIZE = 1000
+const INTERNAL = 'Internal error'
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -27,6 +30,19 @@ const decodePath = (path) => {
     return null
   }
 }
+
+function canonicalSegment(segment) {
+  try {
+    return encodeURIComponent(decodeURIComponent(segment)).replace(/%(?:24|26|2B|2C|3A|3B|3D|40)/g, (code) => decodeURIComponent(code))
+  } catch {
+    return segment
+  }
+}
+
+// Routes match decoded segments, so `//admin`, `/%61dmin` and `/admin/` are all `/admin`: a path check in the app must see that one spelling.
+const canonicalPath = (path) => '/' + segments(path).map(canonicalSegment).join('/')
+
+const publicMessage = (err, env) => (env.PRAGMA_DEV ? messageOf(err) : INTERNAL)
 
 export function prefersMarkdown(accept) {
   let markdown = 0
@@ -69,14 +85,58 @@ async function findMarkdown(path, request, env) {
   return null
 }
 
+// An endpoint owns its headers: only the MIME sniffing guard is added.
+function secure(res, own) {
+  if (res.status === 101) return res
+  const csp = res.headers.get('content-security-policy') ?? ''
+  const wanted = { 'x-content-type-options': 'nosniff' }
+  if (!own && res.headers.get('content-type')?.startsWith('text/html')) {
+    wanted['referrer-policy'] = 'strict-origin-when-cross-origin'
+    if (!/\bframe-ancestors\b/i.test(csp)) wanted['x-frame-options'] = 'SAMEORIGIN'
+  }
+  const missing = Object.entries(wanted).filter(([name]) => !res.headers.has(name))
+  if (!missing.length) return res
+  const out = new Response(res.body, res)
+  for (const [name, value] of missing) out.headers.set(name, value)
+  return out
+}
+
 function later(promise, ctx) {
   if (ctx?.waitUntil) ctx.waitUntil(promise)
   else return promise
 }
 
+const background = (log, env, ctx) => (promise) => {
+  const tracked = Promise.resolve(promise)
+    .catch((err) => log.error('waitUntil failed', err))
+    .then(() => flush(log.records.splice(0), env))
+  if (ctx?.waitUntil) ctx.waitUntil(tracked)
+}
+
+const EVENTS = {
+  scheduled: (controller) => ({ controller, cron: controller.cron, time: new Date(controller.scheduledTime) }),
+  email: (message) => ({ message }),
+  queue: (batch) => ({ batch }),
+}
+
+async function runEvent(name, run, source, env, ctx, service) {
+  const start = performance.now()
+  const log = createLogger({ resource: resourceFrom(env, service), traceId: newTraceId(), spanId: newSpanId(), min: minSeverity(env) })
+  const attrs = () => ({ 'faas.trigger': name, 'faas.invocation_duration': (performance.now() - start) / 1000 })
+  try {
+    await run({ ...EVENTS[name](source), env, log, ...createPlatform(env), waitUntil: background(log, env, ctx) })
+    log.info(name, attrs())
+  } catch (err) {
+    log.error(`${name} failed: ${messageOf(err)}`, err)
+    throw err
+  } finally {
+    await later(flush(log.records.splice(0), env), ctx)
+  }
+}
+
 const splice = (html, open, end, body) => html.slice(0, open.index + open[0].length) + body + html.slice(end)
 
-export function createHandler({ routes, middleware, service, layout, build = '', files = [] }) {
+export function createHandler({ routes, middleware, service, layout, error: errorRoute, events = {}, build = '', files = [] }) {
   const table = sortRoutes(routes)
   const publicFiles = new Set(files)
   const markdownFiles = new Map()
@@ -95,7 +155,9 @@ export function createHandler({ routes, middleware, service, layout, build = '',
 
   async function notFoundPage(request, env) {
     if (!env.ASSETS) return null
-    const missing = await env.ASSETS.fetch(new Request(new URL('/_404', request.url), { headers: request.headers }))
+    const headers = new Headers(request.headers)
+    for (const name of ['if-none-match', 'if-modified-since', 'range']) headers.delete(name)
+    const missing = await env.ASSETS.fetch(new Request(new URL('/_404', request.url), { headers }))
     if (!missing.ok) return null
     return new Response(bodyFor(request, missing.body), { status: 404, headers: missing.headers })
   }
@@ -136,7 +198,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
     const m = matchRoute(await pages(request, env), new URL(request.url).pathname)
     if (m?.route.html && !m.route.ssr) {
       const page = await env.ASSETS.fetch(new Request(new URL(pageUrl(m.route.html), request.url), request))
-      if (page.ok) return page
+      if (page.ok || page.status === 304) return page
     }
     return (await notFoundPage(request, env)) ?? res
   }
@@ -152,16 +214,17 @@ export function createHandler({ routes, middleware, service, layout, build = '',
   const isStatic = (path) => path.startsWith(ASSETS) || path.startsWith(PRAGMA) || path.startsWith(WELL_KNOWN) || publicFiles.has(decodePath(path))
 
   return {
+    ...Object.fromEntries(Object.entries(events).map(([name, run]) => [name, (source, env = {}, ctx) => runEvent(name, run, source, env, ctx, service)])),
     async fetch(request, env = {}, ctx) {
       const url = new URL(request.url)
       const path = url.pathname
-      if (path === OTEL) return ingest(request, env, ctx)
+      if (path === OTEL) return ingest(request, env, ctx, service)
       if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
-      if (reads(request) && isStatic(path)) return staticFile(request, env, path)
+      if (reads(request) && isStatic(path)) return secure(await staticFile(request, env, path))
 
       const api = apiTarget(path)
       let kind = api?.kind ?? null
-      const target = api?.target ?? path
+      const target = canonicalPath(api?.target ?? path)
       const found = matchRoute(table, target)
       const m = target.startsWith(WELL_KNOWN) && found && Object.keys(found.params).length ? null : found
       if (!kind && m?.route.endpoint) kind = 'endpoint'
@@ -169,7 +232,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
       const md = kind === 'page' && env.ASSETS && !/\.[^/]*$/.test(path) ? await markdownFor(path, request, env) : null
       if (kind === 'page' && (path.endsWith('.html') || !m?.route.ssr)) kind = null
       const guarded = Boolean(middleware) && !path.startsWith(ASSETS) && !path.startsWith(PRAGMA)
-      if (!kind && !guarded) return dispatch()
+      if (!kind && !guarded) return secure(await dispatch())
 
       const isApi = api !== null
       const client = request.headers.get('x-pragma-build')
@@ -202,12 +265,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
             headers.set(name, String(value))
           }
         },
-        waitUntil(promise) {
-          const tracked = Promise.resolve(promise)
-            .catch((err) => log.error('waitUntil failed', err))
-            .then(() => flush(log.records.splice(0), env))
-          if (ctx?.waitUntil) ctx.waitUntil(tracked)
-        },
+        waitUntil: background(log, env, ctx),
       }
 
       async function serveFile() {
@@ -232,6 +290,16 @@ export function createHandler({ routes, middleware, service, layout, build = '',
         return serveFile()
       }
 
+      async function errorPage(error) {
+        if (!errorRoute || !reads(request)) return null
+        try {
+          return await renderErrorPage(errorRoute, event, layout, error)
+        } catch (err) {
+          log.error(`routes/_error.html: ${messageOf(err)}`, err)
+          return null
+        }
+      }
+
       async function failure(err) {
         if (err instanceof Redirect) {
           if (isApi) return json({ redirect: { status: err.status, location: err.location } })
@@ -244,12 +312,11 @@ export function createHandler({ routes, middleware, service, layout, build = '',
             const missing = await notFoundPage(request, env)
             if (missing) return missing
           }
-          return plain(bodyFor(request, err.body.message), err.status)
+          return (await errorPage({ ...err.body, status: err.status })) ?? plain(bodyFor(request, err.body.message), err.status)
         }
-        const message = messageOf(err)
-        log.error(message, err)
-        if (jsonError) return fail(message, 500)
-        return plain('Internal error', 500)
+        log.error(messageOf(err), err)
+        if (jsonError) return fail(publicMessage(err, env), 500)
+        return (await errorPage({ message: INTERNAL, status: 500 })) ?? plain(INTERNAL, 500)
       }
 
       const resolve = () => dispatch().catch(failure)
@@ -266,7 +333,7 @@ export function createHandler({ routes, middleware, service, layout, build = '',
         res = await resolve()
       }
       if (build && (isApi || kind === 'page')) headers.set('x-pragma-build', build)
-      res = finish(res, { api: isApi, headers, cookies: setCookieLines() })
+      res = secure(finish(res, { api: isApi, headers, cookies: setCookieLines() }), kind === 'endpoint')
 
       const status = res.status
       if (kind) {
@@ -339,6 +406,8 @@ function refuseAction(request) {
   if (request.method !== 'POST') return null
   if (!sameOrigin(request)) return fail('Cross-origin action requests are not allowed', 403)
   const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  // The custom header forces a CORS preflight, which a multipart form skips.
+  if (type === 'multipart/form-data' && request.headers.has('x-pragma-action')) return null
   if (type !== 'application/json') return fail('Action requests must send Content-Type: application/json', 415)
   return null
 }
@@ -356,15 +425,8 @@ async function action(m, name, event, skewed) {
   if (!actions || !Object.hasOwn(actions, decoded) || typeof actions[decoded] !== 'function') {
     return skewed ? stale() : fail(`Unknown action: ${decoded}`, 404)
   }
-  let input = null
-  const text = await request.text()
-  if (text) {
-    try {
-      input = JSON.parse(text)
-    } catch {
-      return fail('Action body is not valid JSON', 400)
-    }
-  }
+  const { inputs } = m.route.server
+  const input = await readInput(request, inputs && Object.hasOwn(inputs, decoded) ? inputs[decoded] : null)
   const result = await actions[decoded]({ ...event, input })
   return result instanceof Response ? result : json(result ?? null)
 }
@@ -448,9 +510,8 @@ async function page(m, event, layout) {
       payload = { error: { ...err.body, status: err.status } }
       status = err.status
     } else {
-      const message = messageOf(err)
-      log.error(message, err)
-      payload = { error: { message, status: 500 } }
+      log.error(messageOf(err), err)
+      payload = { error: { message: publicMessage(err, event.env), status: 500 } }
       status = 500
     }
     body = undefined
@@ -463,6 +524,16 @@ async function page(m, event, layout) {
     if (link) headers.set('link', link)
   }
   return new Response(bodyFor(request, html), { status, headers })
+}
+
+async function renderErrorPage(route, event, layout, error) {
+  const { request, query, log } = event
+  const shared = layout?.load ? await Promise.resolve().then(() => layout.load(event)).catch(() => null) : null
+  const scope = { data: null, layout: shared ?? null, params: {}, query, page: { loading: false, error } }
+  const [script, components] = await Promise.all([loadScript(route.page), loadScripts(route.components)])
+  const body = renderPage(route.template, scope, { page: script, components, log })
+  const html = route.whole ? wholeShell(route.shell, body, scope) : shellWith(route.shell, body, { error, layout: scope.layout }, scope)
+  return new Response(bodyFor(request, html), { status: error.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
 
 function renderError(route, scope, error, log) {
@@ -495,16 +566,14 @@ function shellWith(shell, body, payload, scope) {
   return i < 0 ? html + script : html.slice(0, i) + script + html.slice(i)
 }
 
-async function ingest(request, env, ctx) {
+async function ingest(request, env, ctx, service) {
   if (request.method !== 'POST') return fail('Method not allowed', 405)
-  if (Number(request.headers.get('content-length') ?? 0) > OTEL_MAX_BYTES) return fail('Batch too large', 413)
-  const text = await request.text()
-  if (text.length > OTEL_MAX_BYTES) return fail('Batch too large', 413)
+  if (!sameOrigin(request)) return fail('Cross-origin log requests are not allowed', 403)
   let records
   try {
-    records = fromClient(JSON.parse(text))
-  } catch {
-    return fail('Invalid log batch', 400)
+    records = fromClient(JSON.parse(await readBody(request, OTEL_MAX_BYTES, 'Batch too large')), resourceFrom(env, service))
+  } catch (err) {
+    return err instanceof HttpError ? fail(err.body.message, err.status) : fail('Invalid log batch', 400)
   }
   await later(flush(records, env), ctx)
   return new Response(null, { status: 204 })

@@ -1,9 +1,11 @@
 import { MAIN, sameKind } from './base.js'
+import { D } from './dom.js'
 
 const d = document, loc = location, ss = sessionStorage, esc = CSS.escape, now = Date.now, on = addEventListener
 const qsa = (s, r = d) => r.querySelectorAll(s)
 const SWAP = 'pragma:swap', GUARD = 'pragma:reloaded'
-const FIELDS = 'input:not([type=password],[type=file],[type=hidden]),textarea,select'
+const SECRET = '[type=password],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]'
+const FIELDS = `input:not([type=file],[type=hidden],${SECRET}),textarea,select`
 const path = u => u.pathname + u.search
 
 function field(t, k) {
@@ -41,6 +43,7 @@ const dirty = el =>
 export function save(api, it, to) {
   const url = path(new URL(to ?? loc.href, loc.href)), s = { v: 1, url, at: now(), stores: {} }
   for (const n in api.shared) s.stores[n] = plain(api.shared[n])
+  const secrets = [...qsa(`input:is(${SECRET})`)].filter(el => el.value).map(el => [String(el[D]?.m?.at(-1)), el.value])
   const cur = api.cur
   if (!to && cur) {
     s.page = plain(cur.o.target)
@@ -52,9 +55,10 @@ export function save(api, it, to) {
     if (f && f !== d.body) s.focus = [elKey(f), f.selectionStart ?? null, f.selectionEnd ?? null]
     s.scroll = [scrollX, scrollY]
     const e = it?.e
-    if (e && it.el.isConnected) s.replay = { el: elKey(it.el), type: e.type, key: e.key, code: e.code, mods: [e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] }
+    // A replay without the secret would submit an empty password.
+    if (e && it.el.isConnected && !secrets.length) s.replay = { el: elKey(it.el), type: e.type, key: e.key, code: e.code, mods: [e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] }
   }
-  try { ss.setItem(SWAP, JSON.stringify(s)) } catch {}
+  try { ss.setItem(SWAP, JSON.stringify(s, (k, v) => (typeof v !== 'object' && secrets.some(([key, value]) => k === key && String(v) === value) ? undefined : v))) } catch {}
 }
 
 export function reload(api, it, force) {

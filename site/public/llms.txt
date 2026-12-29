@@ -27,7 +27,7 @@ Validate the pragma version before you change code:
 - [Components](https://pragma.leonavas.com/docs/components.md): components, props, slots
 - [State: script, actions, derived values, stores](https://pragma.leonavas.com/docs/state.md): script: state, actions, derived values, mount, stores
 - [Routes and router](https://pragma.leonavas.com/docs/routes.md): pages, links, params, query, layouts (including nested), head tags
-- [Data: load, server actions, skeleton, SSR, middleware, endpoints](https://pragma.leonavas.com/docs/data.md): load, server actions, skeleton, SSR
+- [Data: load, server actions, skeleton, SSR, middleware, endpoints](https://pragma.leonavas.com/docs/data.md): load, server actions, inputs, uploads, skeleton, SSR, middleware, Worker events
 - [Overlays: modal, alert, dropdown](https://pragma.leonavas.com/docs/overlays.md): modal, alert, dropdown
 - [Forms: values, select and styled select](https://pragma.leonavas.com/docs/forms.md): select, styled select (c-select), form values
 - [CSS](https://pragma.leonavas.com/docs/css.md): styles and theme
@@ -35,6 +35,7 @@ Validate the pragma version before you change code:
 - [WebMCP: forms are agent tools](https://pragma.leonavas.com/docs/webmcp.md): forms as WebMCP tools, markdown for agents
 - [npm packages](https://pragma.leonavas.com/docs/packages.md): npm packages: when and which
 - [Performance](https://pragma.leonavas.com/docs/performance.md): performance defaults and the size report
+- [Tests: pragma test](https://pragma.leonavas.com/docs/testing.md): pragma test: load, actions and endpoints without a browser
 - [Logs](https://pragma.leonavas.com/docs/logs.md): OpenTelemetry logs
 - [Deploys: tabs opened before a deploy](https://pragma.leonavas.com/docs/deploys.md): tabs open during a deploy: reload, replay, update notice
 - [pragma CLI](https://pragma.leonavas.com/docs/cli.md): commands, self-update, upgrade, check rules, deploy

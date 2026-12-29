@@ -124,7 +124,7 @@ function fallback(records, error) {
   for (const r of records) writeLine(r)
 }
 
-const LIMIT = { records: 500, body: 8192, attrs: 64, key: 128, value: 4096, resource: 256, severity: 16 }
+const LIMIT = { records: 500, body: 8192, attrs: 64, key: 128, value: 4096, severity: 16 }
 const isHex = (v, n) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v) && nonZero(v)
 
 function cleanAttributes(attrs) {
@@ -137,11 +137,10 @@ function cleanAttributes(attrs) {
   return out
 }
 
-export function fromClient(payload) {
+// The resource is the server's: the one in the payload is written by the visitor and repeats in every record.
+export function fromClient(payload, serverResource = resourceFrom()) {
   if (!payload || !Array.isArray(payload.logs)) throw new Error('invalid log batch')
-  const resource = {}
-  for (const [k, v] of Object.entries(payload.resource ?? {})) if (typeof v === 'string') resource[k.slice(0, LIMIT.key)] = v.slice(0, LIMIT.resource)
-  resource['service.name'] ??= 'pragma-client'
+  const resource = { ...serverResource, 'pragma.source': 'client' }
   const observed = nowUnixNano()
   return payload.logs.slice(0, LIMIT.records).filter((r) => r && typeof r === 'object').map((r) => {
     const n = r.severityNumber

@@ -85,7 +85,7 @@ function acceptsEncoding(header, encoding) {
   return false
 }
 
-function createStatic(root) {
+export function createStatic(root) {
   const dir = resolve(toPath(root))
 
   const inside = (rel) => {
@@ -94,13 +94,15 @@ function createStatic(root) {
   }
 
   async function find(pathname) {
-    let rel
+    let parts
     try {
-      rel = decodeURIComponent(pathname)
+      parts = pathname.split('/').map((part) => decodeURIComponent(part))
     } catch {
       return null
     }
-    if (rel.includes('\0')) return null
+    // A decoded separator would leave the path that the middleware checked: `/assets/..%2Fadmin`.
+    if (parts.some((part) => /[/\\\0]/.test(part))) return null
+    const rel = parts.join('/')
     const candidates = rel.endsWith('/') ? [rel + 'index.html'] : [rel, rel + '.html', rel + '/index.html']
     for (const c of candidates) {
       const file = inside(c)
@@ -182,8 +184,24 @@ function createStatic(root) {
   }
 }
 
+const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/
+
+function hostOrigin(host = 'localhost', allowed) {
+  try {
+    const { hostname, origin } = new URL(`http://${host}`)
+    return LOOPBACK.test(hostname) || allowed.has(hostname) || allowed.has('*') ? origin : null
+  } catch {
+    return null
+  }
+}
+
+function refuse(res, status, message) {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
+  res.end(message)
+}
+
 function toRequest(req, origin) {
-  const url = `${origin ?? `http://${req.headers.host ?? 'localhost'}`}${req.url}`
+  const url = origin + req.url
   const headers = new Headers()
   for (const [k, v] of Object.entries(req.headers)) {
     if (k.startsWith(':')) continue
@@ -283,8 +301,9 @@ function parseOrigin(origin) {
   return url.origin
 }
 
-export function serve(handler, { root, port = 3000, service, origin = process.env.PRAGMA_ORIGIN } = {}) {
+export function serve(handler, { root, port = 3000, service, host = process.env.PRAGMA_HOST || '127.0.0.1', origin = process.env.PRAGMA_ORIGIN, allowedHosts = process.env.PRAGMA_ALLOWED_HOSTS } = {}) {
   const baseOrigin = origin ? parseOrigin(origin) : null
+  const allowed = new Set((allowedHosts ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))
   const log = createLogger({ resource: resourceFrom(process.env, service), min: minSeverity(process.env), sink: writeLine })
   const assets = createStatic(root)
   const env = { ...process.env, ASSETS: assets }
@@ -301,7 +320,10 @@ export function serve(handler, { root, port = 3000, service, origin = process.en
     : Promise.resolve()
   const server = createServer(async (req, res) => {
     try {
-      await send(res, await handler.fetch(toRequest(req, baseOrigin), env, ctx), req.method)
+      const from = baseOrigin ?? hostOrigin(req.headers.host, allowed)
+      if (!from) return refuse(res, 421, 'Host not allowed: set PRAGMA_ORIGIN to the public origin of the app, or add the host to PRAGMA_ALLOWED_HOSTS')
+      if (!req.url.startsWith('/')) return refuse(res, 400, 'Invalid request target')
+      await send(res, await handler.fetch(toRequest(req, from), env, ctx), req.method)
     } catch (err) {
       log.error(messageOf(err), err)
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
@@ -310,7 +332,7 @@ export function serve(handler, { root, port = 3000, service, origin = process.en
   })
   ready.then(
     () =>
-      server.listen(Number(port), () => {
+      server.listen(Number(port), host, () => {
         log.info(`pragma serving at http://localhost:${server.address().port}`, { 'server.port': server.address().port })
       }),
     (err) => {

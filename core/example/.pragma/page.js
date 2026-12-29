@@ -154,14 +154,17 @@ function off(o, f) {
   }, reportError)
 }
 
+// Read a form now: the handler can reset it before the request starts.
+const fields = v => (v instanceof HTMLFormElement ? new FormData(v) : v)
 // Read `firing` now: the generator body runs only after the handler has returned.
-const stream = (name, input, options) => streaming(firing, name, input, options)
+const stream = (name, input, options) => streaming(firing, name, fields(input), options)
 async function* streaming(it, name, input, options) {
   yield* (await loadActions(it)).runStream(K, it, name, input, options)
 }
-const call = (name, input) => {
+const call = (name, input, options) => {
   const it = firing
-  return loadActions(it).then(m => m.run(K, it, name, input))
+  input = fields(input)
+  return loadActions(it).then(m => m.run(K, it, name, input, options))
 }
 
 const services = {
