@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
@@ -346,4 +347,58 @@ test('serve rejects an origin that is not http(s) at startup', () => {
   const h = createHandler({ routes: [] })
   assert.throws(() => serve(h, { root, port: 0, origin: 'app.example:3000' }), /PRAGMA_ORIGIN/)
   assert.throws(() => serve(h, { root, port: 0, origin: 'file:///tmp' }), /PRAGMA_ORIGIN/)
+})
+
+const raw = (port, head) =>
+  new Promise((resolve, reject) => {
+    let out = ''
+    const socket = connect(port, '127.0.0.1', () => socket.write(head + '\r\nconnection: close\r\n\r\n'))
+    socket.setEncoding('utf8').on('data', (chunk) => (out += chunk)).on('end', () => resolve(out)).on('error', reject)
+  })
+const statusOf = (answer) => Number(answer.split(' ')[1])
+
+async function whoami(options, run) {
+  const h = createHandler({ routes: [{ pattern: '/whoami', endpoint: { GET: ({ url }) => new Response(`<${url.href}>`) } }] })
+  const s = serve(h, { root, port: 0, ...options })
+  await once(s, 'listening')
+  try {
+    await run(s.address().port, s)
+  } finally {
+    s.close()
+  }
+}
+
+test('serve listens on loopback and refuses an unknown Host without an origin', async () => {
+  await whoami({}, async (port, s) => {
+    assert.equal(s.address().address, '127.0.0.1')
+    for (const host of ['localhost:3000', 'app.localhost', '127.0.0.1', '[::1]:80']) assert.equal(statusOf(await raw(port, `GET /whoami HTTP/1.1\r\nhost: ${host}`)), 200, host)
+    for (const host of ['evil.example', 'localhost.evil.example', 'localhost@evil.example', '127.0.0.1.evil.example', '10.0.0.1', '']) assert.equal(statusOf(await raw(port, `GET /whoami HTTP/1.1\r\nhost: ${host}`)), 421, host)
+  })
+  await whoami({ allowedHosts: 'a.example, B.example' }, async (port) => {
+    assert.match(await raw(port, 'GET /whoami HTTP/1.1\r\nhost: b.example:8080'), /<http:\/\/b\.example:8080\/whoami>/)
+    assert.equal(statusOf(await raw(port, 'GET /whoami HTTP/1.1\r\nhost: c.example')), 421)
+  })
+  await whoami({ allowedHosts: '*' }, async (port) => assert.equal(statusOf(await raw(port, 'GET /whoami HTTP/1.1\r\nhost: c.example')), 200))
+})
+
+test('serve with an origin ignores Host and refuses an absolute request target', async () => {
+  await whoami({ origin: 'https://app.co' }, async (port) => {
+    assert.match(await raw(port, 'GET /whoami HTTP/1.1\r\nhost: evil.example'), /<https:\/\/app\.co\/whoami>/)
+    assert.equal(statusOf(await raw(port, 'GET m://x/whoami HTTP/1.1\r\nhost: x')), 400)
+  })
+})
+
+test('an encoded separator does not leave the path that the middleware checks', async () => {
+  const h = createHandler({ routes: [], middleware: () => new Response('refused', { status: 403 }) })
+  const s = serve(h, { root, port: 0 })
+  await once(s, 'listening')
+  try {
+    for (const path of ['/assets/..%2Findex', '/assets/..%2findex.html', '/.well-known/..%2Findex', '/assets/..%5Cindex']) {
+      const answer = await raw(s.address().port, `GET ${path} HTTP/1.1\r\nhost: localhost`)
+      assert.equal(statusOf(answer), 404, path)
+    }
+    assert.equal(statusOf(await raw(s.address().port, 'GET /index HTTP/1.1\r\nhost: localhost')), 403)
+  } finally {
+    s.close()
+  }
 })

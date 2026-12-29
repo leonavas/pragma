@@ -372,7 +372,7 @@ fn cmd_serve(args: &[String]) -> Result<i32, String> {
         let site = tokio::task::spawn_blocking(move || server::Site::new(client, server::Mode::Serve)).await.map_err(|e| e.to_string())?;
         println!("{}", report::out().dim(&format!("files compressed in {} ms", started.elapsed().as_millis())));
         let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.map_err(|e| format!("cannot listen on {host}:{port}: {e}"))?;
-        let mut node = node::Node::new(root.join(DIST).join(NODE_ENTRY), root.clone(), false);
+        let mut node = node::Node::new(root.join(DIST).join(NODE_ENTRY), root.clone(), false, &host);
         node.sync(&site).await;
         tokio::spawn(server::serve(listener, site));
         println!("pragma serve at http://{}:{port}", dev::display_host(&host));

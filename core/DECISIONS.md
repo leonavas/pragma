@@ -286,6 +286,9 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   `/_action//admin/x` reached `/admin` with `url.pathname.startsWith('/admin')` false. Rejected: a redirect
   to the canonical path (a proxy that encodes again would loop). The Node static server refuses an
   encoded separator for the same reason (`/assets/..%2Fadmin`).
+- **[firm v0]** (2026-12-29) The Node adapter listens on loopback and refuses an unknown `Host` without
+  `PRAGMA_ORIGIN`. *Why:* an app that builds a link from `url` (password reset) sent it to the host the
+  attacker wrote.
 - **[superseded]** SSR via `HTMLRewriter` on Workers and `lol_html` in `pragma serve`: replaced
   by compiled ops rendered by the JS handler.
 - **[superseded]** "No SSR (SPA + API)".

@@ -796,6 +796,8 @@ export function createHandler({ routes }) → { fetch(request, env, ctx), schedu
   templates and shells as JS objects and does `export default createHandler(...)`.
 - The build emits `dist/server/node.mjs`:
   `import h from './worker.js'; import { serve } from './core/server/node.mjs'; serve(h, { root: new URL('../client/', import.meta.url), port: process.env.PORT ?? 3000, service: "<pragma.json name>" })`.
+  `serve` listens on `PRAGMA_HOST` (default `127.0.0.1`) and takes the origin from `PRAGMA_ORIGIN`, else from a
+  `Host` that is loopback or in `PRAGMA_ALLOWED_HOSTS` (421 otherwise).
   `serve` logs with `service.name` = `service` (`OTEL_SERVICE_NAME` wins), as the handler does.
 - The Node adapter serves `client/` statics with correct MIME and cache, resolves param routes
   to their HTML via `client/_pragma/manifest.json`, and answers `_404.html` with 404.

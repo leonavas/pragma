@@ -14,12 +14,14 @@ pub struct Node {
     child: Option<Child>,
     fingerprint: u64,
     dev: bool,
+    exposed: bool,
     cf_config: Option<PathBuf>,
 }
 
 impl Node {
-    pub fn new(entry: PathBuf, cwd: PathBuf, dev: bool) -> Node {
-        Node { entry, cwd, child: None, fingerprint: 0, dev, cf_config: None }
+    pub fn new(entry: PathBuf, cwd: PathBuf, dev: bool, host: &str) -> Node {
+        let exposed = host != "localhost" && !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        Node { entry, cwd, child: None, fingerprint: 0, dev, exposed, cf_config: None }
     }
 
     pub fn with_cloudflare(mut self, config: PathBuf) -> Node {
@@ -48,7 +50,10 @@ impl Node {
             Err(e) => return eprintln!("{} no free port for node: {e}", report::err().red("error")),
         };
         let mut cmd = Command::new("node");
-        cmd.env_remove("PRAGMA_ORIGIN");
+        cmd.env_remove("PRAGMA_ORIGIN").env("PRAGMA_HOST", "127.0.0.1");
+        if self.exposed && std::env::var_os("PRAGMA_ALLOWED_HOSTS").is_none() {
+            cmd.env("PRAGMA_ALLOWED_HOSTS", "*");
+        }
         if self.dev && std::env::var_os("PRAGMA_LOG_LEVEL").is_none() {
             cmd.env("PRAGMA_LOG_LEVEL", "debug");
         }

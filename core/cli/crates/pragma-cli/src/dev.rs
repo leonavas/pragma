@@ -26,7 +26,7 @@ pub async fn run(root: PathBuf, host: &str, port: u16, cf_config: Option<PathBuf
             return 1;
         }
     };
-    let mut node = Node::new(out.join(NODE_ENTRY), root.clone(), true);
+    let mut node = Node::new(out.join(NODE_ENTRY), root.clone(), true, host);
     if let Some(config) = cf_config {
         println!("{}", report::out().dim(&format!("Cloudflare bindings from {}", config.file_name().unwrap_or_default().to_string_lossy())));
         node = node.with_cloudflare(config);
