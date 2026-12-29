@@ -215,7 +215,8 @@ export async function handle({ url, cookies, locals, env, next }) {
 ```
 
 - `next()` returns the `Response`. Return it, change it, or return another `Response`.
-- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`.
+- Check `url.pathname` to choose the protected paths. `url` is the page path also for `/_data` and `/_action`, in one spelling: `//admin`, `/%61dmin` and `/admin/` all arrive as `/admin`. A `%2F` inside a segment stays `%2F`.
+- Do not check `request.url`: it is the address as the client wrote it.
 - A redirect also works for client navigation: the address bar shows `/login`.
 
 ## Security headers

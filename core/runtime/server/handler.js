@@ -4,6 +4,7 @@ import { createPlatform } from './platform.js'
 import { createCookies } from './cookies.js'
 import { HttpError, Redirect } from './http.js'
 import { readInput } from './input.js'
+import { segments } from '../base.js'
 import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRoute, pageUrl, sortRoutes } from '../contract.js'
 
 const OTEL_MAX_BYTES = 256 * 1024
@@ -28,6 +29,17 @@ const decodePath = (path) => {
     return null
   }
 }
+
+function canonicalSegment(segment) {
+  try {
+    return encodeURIComponent(decodeURIComponent(segment)).replace(/%(?:24|26|2B|2C|3A|3B|3D|40)/g, (code) => decodeURIComponent(code))
+  } catch {
+    return segment
+  }
+}
+
+// Routes match decoded segments, so `//admin`, `/%61dmin` and `/admin/` are all `/admin`: a path check in the app must see that one spelling.
+const canonicalPath = (path) => '/' + segments(path).map(canonicalSegment).join('/')
 
 export function prefersMarkdown(accept) {
   let markdown = 0
@@ -209,7 +221,7 @@ export function createHandler({ routes, middleware, service, layout, error: erro
 
       const api = apiTarget(path)
       let kind = api?.kind ?? null
-      const target = api?.target ?? path
+      const target = canonicalPath(api?.target ?? path)
       const found = matchRoute(table, target)
       const m = target.startsWith(WELL_KNOWN) && found && Object.keys(found.params).length ? null : found
       if (!kind && m?.route.endpoint) kind = 'endpoint'

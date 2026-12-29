@@ -382,7 +382,8 @@ export const ssr = false
 - Error in `load` → `page.error` on the client; 500 with ERROR log on the server.
 - Context of `load`, actions (`{ input, ...context }`), endpoints and middleware:
   `{ request, url, params, query, env, db, kv, files, log, cookies, locals, setHeaders, waitUntil }`.
-  `url` is the page URL (`/_data/x` → `/x`). `cookies.get/getAll/set/delete`, defaults
+  `url` is the page URL (`/_data/x` → `/x`) with a canonical path: no empty segments or trailing slash,
+  each segment decoded and encoded again. `cookies.get/getAll/set/delete`, defaults
   `Path=/; HttpOnly; Secure; SameSite=Lax` (no `Secure` on plain http localhost; `__Host-` and
   `__Secure-` always `Secure`). `setHeaders` rejects `set-cookie`. Headers and cookies are applied
   to the final response, including a returned or middleware-changed `Response`.

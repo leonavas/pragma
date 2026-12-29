@@ -94,13 +94,15 @@ export function createStatic(root) {
   }
 
   async function find(pathname) {
-    let rel
+    let parts
     try {
-      rel = decodeURIComponent(pathname)
+      parts = pathname.split('/').map((part) => decodeURIComponent(part))
     } catch {
       return null
     }
-    if (rel.includes('\0')) return null
+    // A decoded separator would leave the path that the middleware checked: `/assets/..%2Fadmin`.
+    if (parts.some((part) => /[/\\\0]/.test(part))) return null
+    const rel = parts.join('/')
     const candidates = rel.endsWith('/') ? [rel + 'index.html'] : [rel, rel + '.html', rel + '/index.html']
     for (const c of candidates) {
       const file = inside(c)

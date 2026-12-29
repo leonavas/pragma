@@ -281,6 +281,11 @@ and painted in half the time without throttling (108 vs 212 ms). n = 1, one mode
   `frame-ancestors`. CSP is opt-in (`"csp"` in `pragma.json`) and goes in a `<meta>` with hashes.
   *Why:* seven apps wrote the headers by hand; prebuilt pages cannot carry a nonce; a policy on by
   default would break apps with third-party scripts.
+- **[firm v0]** (2026-12-29) Middleware, `load` and route matching read one canonical path. *Why:* the router
+  decoded segments and skipped empty ones while `url` kept the raw path, so `/_action/%61dmin/x` and
+  `/_action//admin/x` reached `/admin` with `url.pathname.startsWith('/admin')` false. Rejected: a redirect
+  to the canonical path (a proxy that encodes again would loop). The Node static server refuses an
+  encoded separator for the same reason (`/assets/..%2Fadmin`).
 - **[superseded]** SSR via `HTMLRewriter` on Workers and `lol_html` in `pragma serve`: replaced
   by compiled ops rendered by the JS handler.
 - **[superseded]** "No SSR (SPA + API)".

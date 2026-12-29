@@ -196,6 +196,43 @@ test('middleware runs for prebuilt pages; redirect, 404 page and pass-through', 
   assert.deepEqual(seen, ['/app', '/app', '/secret', '/app/x'])
 })
 
+test('middleware, load and routing read one canonical path', async (t) => {
+  quiet(t)
+  let ran = 0
+  const seen = []
+  const handler = createHandler({
+    routes: [
+      { pattern: '/admin/people', server: { load: () => ++ran, actions: { save: () => ++ran } }, ssr: true, template: [], shell: SHELL },
+      { pattern: '/admin/api', endpoint: { GET: () => new Response(String(++ran)) } },
+      { pattern: '/shop/:id', server: { load: ({ params, url }) => ({ id: params.id, path: url.pathname }) }, ssr: false },
+    ],
+    middleware: ({ url, next }) => {
+      seen.push(url.pathname)
+      if (url.pathname.startsWith('/admin')) error(403, 'No')
+      return next()
+    },
+  })
+  for (const path of ['/admin/people', '//admin/people', '/%61dmin/people', '/admin//people/', '/%61dmin/%70eople/']) {
+    for (const [prefix, suffix, init] of [['', ''], ['/_data', ''], ['/_layout', ''], ['/_action', '/save', { ...POST, body: '{}' }]]) {
+      const url = prefix + path.replace(/\/$/, suffix ? '' : '/') + suffix
+      assert.equal((await call(handler, url, init)).status, 403, url)
+      assert.equal(seen.at(-1), '/admin/people', url)
+    }
+  }
+  assert.equal((await call(handler, '/%61dmin/api')).status, 403)
+  assert.equal((await call(handler, '/%61dmin/%zz')).status, 403)
+  assert.equal(ran, 0)
+  for (const [raw, id, path] of [
+    ['/shop/a%2fb', 'a/b', '/shop/a%2Fb'],
+    ['/shop/caf%c3%a9%20x', 'café x', '/shop/caf%C3%A9%20x'],
+    ['/shop/%40ana:1+2', '@ana:1+2', '/shop/@ana:1+2'],
+    ['/shop/50%25', '50%', '/shop/50%25'],
+    ['/shop/%252e%252e%2fadmin', '%2e%2e/admin', '/shop/%252e%252e%2Fadmin'],
+  ]) {
+    assert.deepEqual(await (await call(handler, '/_data' + raw)).json(), { data: { id, path } })
+  }
+})
+
 test('middleware returning a 30x Response for a data request becomes the JSON redirect', async (t) => {
   quiet(t)
   const handler = app({
