@@ -2,6 +2,7 @@ import { HttpError } from './http.js'
 
 const MB = 1024 * 1024
 const FILE_BYTES = 10 * MB
+const JSON_BYTES = 10 * MB
 const FILE_COUNT = 10
 const ITEM_COUNT = 100
 const EMAIL = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
@@ -139,6 +140,24 @@ function place(input, path, file) {
   target[last] = file
 }
 
+export async function readBody(request, limit, message) {
+  const tooLarge = () => new HttpError(413, { message })
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw tooLarge()
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    bytes += value.byteLength
+    // No reader.cancel(): on Node it destroys the socket before the 413 is sent.
+    if (bytes > limit) throw tooLarge()
+    text += decoder.decode(value, { stream: true })
+  }
+}
+
 async function readParts(request, limit) {
   const tooLarge = () => new HttpError(413, { message: `The files are larger than ${Math.floor(limit / MB)} MB in total` })
   if (Number(request.headers.get('content-length') ?? 0) > limit) throw tooLarge()
@@ -171,7 +190,7 @@ export async function readInput(request, fields) {
     if (!files) throw new HttpError(415, { message: "The action takes no files: declare a field with type: 'file' in export const inputs" })
     input = await readParts(request, files + MB)
   } else {
-    const text = await request.text()
+    const text = await readBody(request, JSON_BYTES, `The action input is larger than ${JSON_BYTES / MB} MB`)
     try {
       if (text) input = JSON.parse(text)
     } catch {

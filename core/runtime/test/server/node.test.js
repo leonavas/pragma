@@ -402,3 +402,16 @@ test('an encoded separator does not leave the path that the middleware checks', 
     s.close()
   }
 })
+
+test('an action body over the limit without content-length answers 413', async () => {
+  const status = await new Promise((resolve, reject) => {
+    const req = httpRequest(base + '/_action/shop/1/echo', { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+      resolve(res.statusCode)
+      req.destroy()
+    })
+    req.on('error', reject)
+    const chunk = Buffer.alloc(1024 * 1024, 32)
+    for (let i = 0; i < 12; i++) req.write(chunk)
+  })
+  assert.equal(status, 413)
+})

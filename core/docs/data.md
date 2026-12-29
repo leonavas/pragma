@@ -115,6 +115,7 @@ export const actions = {
 - An optional field without a value is not in `input` (`[]` with `multiple`, `false` for a `checkbox`, `''` for an empty text field). A field that is not declared is dropped.
 - Wrong input answers 422. `call` throws an `ActionError` with `body.fields`: the path of each wrong field and the rule it breaks (`{ seats: 'max', 'items.0.id': 'required' }`; `type` when the value has another type). Write the text for the user in the page.
 - `pragma check` compares the contract with each `call()` and with the fields of the form it sends (`js/action-input`).
+- The JSON of an action can have up to 10 MB; a larger body answers 413. Send files in a `file` field.
 - An action without `inputs` gets the JSON as the client sent it. Declare `inputs` for every action that reads `input`.
 - The contract checks the shape. Check permissions and what is in the database in the action.
 
