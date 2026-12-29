@@ -1,6 +1,7 @@
 export default function ($, $pragma) {
   $.n = 0
   $.result = ''
+  $.secret = ''
 
   async function load() {
     $.n++

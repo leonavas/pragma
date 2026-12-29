@@ -1094,6 +1094,27 @@ test('deploy: one automatic reload per target build; a second failure shows the 
   assert.equal(await text(p, '[data-pragma-update] [role=status]'), 'A new version is available')
 })
 
+test('deploy: a password is not written to sessionStorage, from its field or its state, and the event is not replayed', async () => {
+  const p = await deployed({ init: () => addEventListener('pagehide', () => sessionStorage.setItem('left', sessionStorage.getItem('pragma:swap'))) })
+  await serve(p, 'b2')
+  const posts = []
+  await p.route('**/_action/**', r => (posts.push(1), r.fulfill({ status: 409, json: { error: { message: 'Stale', code: 'stale' } } })))
+  await p.fill('#note', 'kept')
+  await p.fill('#secret', 'hunter2')
+  await p.fill('#shown', 'hunter3')
+  assert.equal(await p.evaluate(() => __state.secret), 'hunter2')
+  await p.click('#save')
+  await reloaded(p)
+  await p.waitForFunction(() => document.querySelector('#note').value === 'kept')
+  const left = await p.evaluate(() => sessionStorage.getItem('left'))
+  assert.match(left, /kept/)
+  assert.doesNotMatch(left, /hunter/)
+  assert.equal(await p.inputValue('#secret'), '')
+  assert.equal(await p.inputValue('#shown'), '')
+  assert.equal(posts.length, 1)
+  assert.deepEqual(p.errors, [])
+})
+
 test('router: a page redirected to another origin with the same path is not put in the page', async () => {
   const other = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' })
