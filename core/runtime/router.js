@@ -24,7 +24,7 @@ const pagePath = u => decodeURI(new URL(u, loc.href).pathname).replace(/(\/index
 
 function html(u, anyStatus) {
   return fetch(u, { headers: traceHeaders() }).then(checkBuild).then(r => {
-    if (r.redirected && pagePath(r.url) !== pagePath(u)) return Promise.reject({ moved: r.url })
+    if (r.redirected && (new URL(r.url).origin !== loc.origin || pagePath(r.url) !== pagePath(u))) return Promise.reject({ moved: r.url })
     return r.ok || anyStatus ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))
   })
 }

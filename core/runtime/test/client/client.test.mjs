@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { createServer } from 'node:http'
 import { start } from './server.mjs'
 
 const tools = process.env.PRAGMA_TOOLS ?? `${process.env.HOME}/.cache/pragma-tools`
@@ -1091,6 +1092,30 @@ test('deploy: one automatic reload per target build; a second failure shows the 
   await p.waitForSelector('[data-pragma-update]')
   assert.equal(p.docs, 2)
   assert.equal(await text(p, '[data-pragma-update] [role=status]'), 'A new version is available')
+})
+
+test('router: a page redirected to another origin with the same path is not put in the page', async () => {
+  const other = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' })
+    res.end('<!doctype html><title>Other</title><main data-page><h1 id="foreign">foreign</h1></main>')
+  })
+  await new Promise(r => other.listen(0, '127.0.0.1', r))
+  const here = createServer(async (req, res) => {
+    if (req.url === '/b' && req.headers.traceparent) return res.writeHead(302, { location: `http://127.0.0.1:${other.address().port}/b` }).end()
+    const r = await fetch(server.url + req.url)
+    res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'text/plain' }).end(Buffer.from(await r.arrayBuffer()))
+  })
+  await new Promise(r => here.listen(0, '127.0.0.1', r))
+  try {
+    const p = await (await browser.newContext()).newPage()
+    await p.goto(`http://127.0.0.1:${here.address().port}/a`)
+    await p.waitForFunction(() => history.state?.k)
+    await p.click('a[href="/b"]')
+    await p.waitForURL(`http://127.0.0.1:${other.address().port}/b`)
+    assert.equal(await text(p, '#foreign'), 'foreign')
+  } finally {
+    for (const s of [here, other]) s.closeAllConnections(), s.close()
+  }
 })
 
 test('deploy: hidden for a minute while a newer build exists reloads with page state, stores and fields carried', async () => {
