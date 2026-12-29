@@ -263,7 +263,7 @@ pub fn format_log(line: &str, paint: Paint) -> String {
         }
     }
     let service = match rec.get("resource") {
-        Some(Value::Object(r)) => r.get("service.name").map(text),
+        Some(Value::Object(r)) => r.get("service.name").map(|name| if r.contains_key("pragma.source") { format!("{} client", text(name)) } else { text(name) }),
         _ => None,
     };
     if let Some(service) = service {

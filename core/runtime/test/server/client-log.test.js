@@ -114,6 +114,6 @@ test('the client batch is accepted by the server /_otel', async (t) => {
   const res = await createHandler({ routes: [] }).fetch(new Request('http://x/_otel', { method: 'POST', body: posts[0].init.body }), {})
   assert.equal(res.status, 204)
   assert.equal(lines[0].body, 'end')
-  assert.equal(lines[0].resource['service.name'], 'shop-web')
+  assert.deepEqual(lines[0].resource, { 'service.name': 'pragma-app', 'pragma.source': 'client' })
   assert.deepEqual(lines[0].attributes, { 'url.path': '/shop/1', 'app.n': 2 })
 })

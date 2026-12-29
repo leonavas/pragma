@@ -686,7 +686,8 @@ Errors with file:line:column, rule and message.
 - Client: captures `error`, `unhandledrejection`, navigation and fetch failures; batches to
   `POST /_otel` (`keepalive`/`sendBeacon` on `visibilitychange`). Every runtime fetch sends
   `traceparent`.
-- Server: span per request; `/_otel` forwards to OTLP/HTTP if `OTEL_EXPORTER_OTLP_ENDPOINT`
+- Server: span per request; `/_otel` (same origin, 256 KB) takes the resource of the server plus
+  `pragma.source: client`, never the one in the payload, and forwards to OTLP/HTTP if `OTEL_EXPORTER_OTLP_ENDPOINT`
   is set, else prints OTel JSON to stdout.
 - `pragma dev` prints readable logs in the terminal and starts node with
   `PRAGMA_LOG_LEVEL=debug` (unless set). Elsewhere the default minimum is `info`.

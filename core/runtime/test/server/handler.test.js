@@ -411,10 +411,23 @@ test('POST /_otel without endpoint prints OTel JSON to stdout', async (t) => {
   assert.equal(lines[0].severityNumber, 17)
   assert.equal(lines[0].traceId, batch.logs[0].traceId)
   assert.deepEqual(lines[0].attributes, { 'url.path': '/shop', 'exception.type': 'TypeError' })
-  assert.deepEqual(lines[0].resource, { 'service.name': 'web' })
+  assert.equal(lines[0].resource['pragma.source'], 'client')
+  assert.notEqual(lines[0].resource['service.name'], 'web')
   assert.equal((await get('/_otel', { method: 'POST', body: 'x' })).status, 400)
   assert.equal((await get('/_otel')).status, 405)
   assert.equal((await get('/_otel', { method: 'POST', body: 'x'.repeat(300 * 1024) })).status, 413)
+})
+
+test('POST /_otel refuses another origin and counts a body without content-length', async (t) => {
+  capture(t)
+  const body = JSON.stringify(batch)
+  assert.equal((await get('/_otel', { method: 'POST', body, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  assert.equal((await get('/_otel', { method: 'POST', body, headers: { origin: 'https://evil.example' } })).status, 403)
+  assert.equal((await get('/_otel', { method: 'POST', body, headers: { 'sec-fetch-site': 'same-origin' } })).status, 204)
+  let sent = 0
+  const endless = new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(64 * 1024).fill(32 + (sent++ % 2))) })
+  assert.equal((await get('/_otel', { method: 'POST', body: endless, duplex: 'half' })).status, 413)
+  assert.ok(sent < 10)
 })
 
 test('POST /_otel with OTEL_EXPORTER_OTLP_ENDPOINT forwards OTLP/HTTP JSON', async (t) => {
@@ -433,7 +446,7 @@ test('POST /_otel with OTEL_EXPORTER_OTLP_ENDPOINT forwards OTLP/HTTP JSON', asy
   assert.equal(sent[0].init.headers['content-type'], 'application/json')
   const body = JSON.parse(sent[0].init.body)
   const rl = body.resourceLogs[0]
-  assert.deepEqual(rl.resource.attributes, [{ key: 'service.name', value: { stringValue: 'web' } }])
+  assert.deepEqual(rl.resource.attributes.map(({ key }) => key), ['service.name', 'pragma.source'])
   const rec = rl.scopeLogs[0].logRecords[0]
   assert.equal(rec.timeUnixNano, '1700000000000000000')
   assert.equal(rec.severityNumber, 17)

@@ -3,7 +3,7 @@ import { createLogger, flush, fromClient, messageOf, minSeverity, newSpanId, new
 import { createPlatform } from './platform.js'
 import { createCookies } from './cookies.js'
 import { HttpError, Redirect } from './http.js'
-import { readInput } from './input.js'
+import { readBody, readInput } from './input.js'
 import { segments } from '../base.js'
 import { ASSETS, DATA_ID, IMMUTABLE, MANIFEST, OTEL, PRAGMA, apiTarget, matchRoute, pageUrl, sortRoutes } from '../contract.js'
 
@@ -218,7 +218,7 @@ export function createHandler({ routes, middleware, service, layout, error: erro
     async fetch(request, env = {}, ctx) {
       const url = new URL(request.url)
       const path = url.pathname
-      if (path === OTEL) return ingest(request, env, ctx)
+      if (path === OTEL) return ingest(request, env, ctx, service)
       if (build && path === PRAGMA + 'build.json') return new Response(JSON.stringify({ build }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-pragma-build': build } })
       if (reads(request) && isStatic(path)) return secure(await staticFile(request, env, path))
 
@@ -566,16 +566,14 @@ function shellWith(shell, body, payload, scope) {
   return i < 0 ? html + script : html.slice(0, i) + script + html.slice(i)
 }
 
-async function ingest(request, env, ctx) {
+async function ingest(request, env, ctx, service) {
   if (request.method !== 'POST') return fail('Method not allowed', 405)
-  if (Number(request.headers.get('content-length') ?? 0) > OTEL_MAX_BYTES) return fail('Batch too large', 413)
-  const text = await request.text()
-  if (text.length > OTEL_MAX_BYTES) return fail('Batch too large', 413)
+  if (!sameOrigin(request)) return fail('Cross-origin log requests are not allowed', 403)
   let records
   try {
-    records = fromClient(JSON.parse(text))
-  } catch {
-    return fail('Invalid log batch', 400)
+    records = fromClient(JSON.parse(await readBody(request, OTEL_MAX_BYTES, 'Batch too large')), resourceFrom(env, service))
+  } catch (err) {
+    return err instanceof HttpError ? fail(err.body.message, err.status) : fail('Invalid log batch', 400)
   }
   await later(flush(records, env), ctx)
   return new Response(null, { status: 204 })
